@@ -18,6 +18,7 @@ jobs:
   # ── PR checks: fast feedback ─────────────────────────────────
   build-rust:
     strategy:
+      fail-fast: false
       matrix:
         platform: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.platform }}
@@ -30,6 +31,23 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install stable --component llvm-tools-preview
 
+      - name: Install cargo-generate
+        if: hashFiles('cargo-generate.toml') != ''
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-generate@0.23.8
+
+      - name: Prepare workspace
+        id: project
+        shell: bash
+        run: |
+          if [[ -f cargo-generate.toml ]]; then
+            cargo +stable generate --path . --name template-ci --vcs none --no-workspace --silent --define 'description=Generated template CI project'
+            echo 'directory=template-ci' >> "$GITHUB_OUTPUT"
+          else
+            echo 'directory=.' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
 
@@ -37,36 +55,55 @@ jobs:
         uses: taiki-e/install-action@nextest
 
       - name: Install cargo-deny
+        if: runner.os == 'Linux'
         uses: taiki-e/install-action@cargo-deny
 
       - name: Install cargo-audit
+        if: runner.os == 'Linux'
         uses: taiki-e/install-action@cargo-audit
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ steps.project.outputs.directory }} -> target
+
+      - name: Install nightly rustfmt
+        if: runner.os == 'Linux'
+        run: rustup toolchain install nightly --profile minimal --component rustfmt
 
       - name: Check code format
         if: runner.os == 'Linux'
-        run: cargo +nightly fmt -- --check
+        working-directory: ${{ steps.project.outputs.directory }}
+        run: cargo +nightly fmt --all -- --check
 
       - name: Check the package for errors
-        run: cargo check --workspace --all-targets --all-features
+        working-directory: ${{ steps.project.outputs.directory }}
+        run: cargo check --locked --workspace --all-targets --all-features
+
+      - name: Build the workspace
+        working-directory: ${{ steps.project.outputs.directory }}
+        run: cargo build --locked --workspace --all-features
 
       - name: Lint rust sources
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        working-directory: ${{ steps.project.outputs.directory }}
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
       - name: Check dependency licenses and advisories
         if: runner.os == 'Linux'
+        working-directory: ${{ steps.project.outputs.directory }}
         run: cargo deny check
 
       - name: Check for known security vulnerabilities
         if: runner.os == 'Linux'
+        working-directory: ${{ steps.project.outputs.directory }}
         run: cargo audit
 
       - name: Execute rust tests
-        run: cargo nextest run --all-features
+        working-directory: ${{ steps.project.outputs.directory }}
+        run: cargo nextest run --locked --workspace --all-features
 
-      - name: Run CLI integration tests
-        run: cargo test --workspace
+      - name: Run workspace tests and doctests
+        working-directory: ${{ steps.project.outputs.directory }}
+        run: cargo test --locked --workspace --all-features
 
   # ── MSRV check ─────────────────────────────────────────────
   msrv:
@@ -76,17 +113,41 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install cargo-generate
+        if: hashFiles('cargo-generate.toml') != ''
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-generate@0.23.8
+
+      - name: Prepare workspace
+        id: project
+        shell: bash
+        run: |
+          if [[ -f cargo-generate.toml ]]; then
+            cargo +stable generate --path . --name template-ci --vcs none --no-workspace --silent --define 'description=Generated template CI project'
+            echo 'directory=template-ci' >> "$GITHUB_OUTPUT"
+          else
+            echo 'directory=.' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Parse MSRV from Cargo.toml
         id: msrv
+        working-directory: ${{ steps.project.outputs.directory }}
         run: |
-          MSRV=$(grep 'rust-version' Cargo.toml | head -1 | sed 's/.*= *"//' | sed 's/"//')
+          MSRV=$(sed -nE 's/^rust-version[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*$/\1/p' Cargo.toml)
+          test -n "$MSRV"
           echo "msrv=$MSRV" >> "$GITHUB_OUTPUT"
 
       - name: Install MSRV toolchain
-        run: rustup toolchain install ${{ steps.msrv.outputs.msrv }}
+        env:
+          MSRV: ${{ steps.msrv.outputs.msrv }}
+        run: rustup toolchain install "$MSRV" --profile minimal
 
       - name: Check with MSRV toolchain
-        run: cargo +${{ steps.msrv.outputs.msrv }} check --workspace --all-features
+        working-directory: ${{ steps.project.outputs.directory }}
+        env:
+          MSRV: ${{ steps.msrv.outputs.msrv }}
+        run: cargo "+$MSRV" check --locked --workspace --all-features
 
   # ── Binary builds for release ──────────────────────────────
   build-binaries:
