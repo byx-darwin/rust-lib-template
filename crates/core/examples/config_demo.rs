@@ -1,6 +1,6 @@
 //! Example: using the `Config` type from the core library.
 
-use {{ project-name }}_core::{Config, Result};
+use {{ project-name | replace: "-", "_" }}_core::{Config, Result};
 
 fn main() -> Result<()> {
     let config = Config::new("my-app")?.with_description("A demo configuration");

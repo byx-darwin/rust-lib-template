@@ -6,7 +6,7 @@
 /// Supported shells for completion script generation.
 #[derive(Debug, Clone, clap::ValueEnum)]
 pub enum Shell {
-    /// Bourne Again SHell (bash).
+    /// Bash (Bourne Again Shell).
     Bash,
     /// Z shell (zsh).
     Zsh,
@@ -19,8 +19,7 @@ pub enum Shell {
 /// `C` is the top-level CLI command type (must implement
 /// [`clap::CommandFactory`]).
 pub fn generate<C: clap::CommandFactory>(shell: &Shell) -> std::process::ExitCode {
-    use clap_complete::generate;
-    use clap_complete::shells;
+    use clap_complete::{generate, shells};
 
     let mut cmd = C::command();
     let name = cmd.get_name().to_string();

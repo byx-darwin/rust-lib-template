@@ -1,26 +1,25 @@
 [package]
 name = "{{ project-name }}-core"
-description = """
-
-"""
+description = "Core library for {{ project-name }}"
 categories = ["development-tools"]
-keywords = []
+keywords = ["cli"]
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 documentation.workspace = true
 repository.workspace = true
-homepage.workspace = true
+readme.workspace = true
 
 [dependencies]
-serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
 
 [dev-dependencies]
-criterion = { version = "0.5", features = ["html_reports"] }
+criterion.workspace = true
+rstest.workspace = true
+proptest.workspace = true
 
 [[bench]]
 name = "config_bench"

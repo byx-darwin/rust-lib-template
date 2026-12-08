@@ -1,3 +1,5 @@
-fn main() {
-    built::write_built_file().expect("Failed to acquire build-time information");
+//! Generate CLI build-time version information.
+
+fn main() -> std::io::Result<()> {
+    built::write_built_file()
 }

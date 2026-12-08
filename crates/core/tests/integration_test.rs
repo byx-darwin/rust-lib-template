@@ -1,4 +1,6 @@
-use {{ project-name }}_core::{Config, CoreError, Result};
+//! Integration tests for the core configuration API.
+
+use {{ project-name | replace: "-", "_" }}_core::{Config, CoreError, Result};
 
 #[test]
 fn integration_config_roundtrip() -> Result<()> {

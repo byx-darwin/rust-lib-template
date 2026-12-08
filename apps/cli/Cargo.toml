@@ -1,9 +1,15 @@
 [package]
 name = "{{ project-name }}-cli"
+description = "Command-line interface for {{ project-name }}"
+categories = ["command-line-utilities"]
+keywords = ["cli"]
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme.workspace = true
 
 [[bin]]
 name = "{{ project-name }}"
@@ -11,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 {{ project-name }}-core = { workspace = true }
-clap = { workspace = true, features = ["derive", "env"] }
+clap = { workspace = true, features = ["derive", "env", "string"] }
 clap_complete = { workspace = true }
 miette = { workspace = true, features = ["fancy"] }
 dirs = { workspace = true }
@@ -26,18 +32,14 @@ serde = { workspace = true }
 libc = "0.2"
 
 [build-dependencies]
-built = "0.7"
+built = { version = "0.9", features = ["git2"] }
 
 [dev-dependencies]
 assert_cmd = { workspace = true }
-trycmd = { workspace = true }
 predicates = { workspace = true }
 
 [lints]
 workspace = true
-
-[lints.rust]
-unsafe_code = "deny"
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }.{ archive-format }"
