@@ -34,6 +34,23 @@ This repository is a reusable Rust 2024 workspace template. These rules are mand
 - For specs, inspect `specs/`, place new files there, name them `{feature-name}-{type}.md`, and update `specs/index.md`.
 - For docs, inspect `docs/`, place new files there, and update `docs/index.md`. If documentation was not explicitly requested but is useful, still place it under `docs/`.
 
+{% if project_kind != "cli" -%}
+## Laravel Server Skills
+
+Load the relevant guide for work in the Laravel + Volo-HTTP server. Check the generated server manifest before using an optional capability.
+
+| Task | Skill |
+| --- | --- |
+| Application wiring, routes, middleware, and version-matched documentation | [Writing Laravel Rust applications](.agents/skills/writing-laravel-rust-apps/SKILL.md) |
+| Typed requests, validation, and partial updates | [Validation and input](.agents/skills/validation-and-input/SKILL.md) |
+| Sessions, guards, login, and policies | [Authentication and authorization](.agents/skills/auth-and-authorization/SKILL.md) |
+| SQL drivers, models, queries, and migrations | [Database and models](.agents/skills/database-and-models/SKILL.md) |
+| Jobs, workers, events, and scheduling | [Queues and workflows](.agents/skills/queues-and-workflows/SKILL.md) |
+| Frontend work in an application with Inertia configured | [Inertia frontend](.agents/skills/inertia-frontend/SKILL.md) |
+| Laravel behavior tests and Volo HTTP smoke checks | [Testing Laravel Rust applications](.agents/skills/testing-laravel-rust-apps/SKILL.md) |
+| Laravel and Volo dependency upgrades | [Upgrading Laravel Rust](.agents/skills/upgrading-laravel-rust/SKILL.md) |
+
+{% endif -%}
 ## Required Validation
 
 - Prefer the smallest validation that proves the change.

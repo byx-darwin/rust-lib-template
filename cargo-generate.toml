@@ -1,5 +1,7 @@
 [template]
 exclude = [
+    # Keep skill guides and third-party notices verbatim.
+    ".agents/skills/**",
     # Tool-specific configs (not needed in generated projects)
     "cliff.toml",
     ".cursor/*",
@@ -25,7 +27,7 @@ description = { prompt = "Short description", type = "string", default = "A Rust
 project_kind = { prompt = "Project type (cli, server, or both)", type = "string", choices = ["cli", "server", "both"], default = "cli" }
 
 [conditional.'project_kind == "cli"']
-ignore = ["apps/server", "database"]
+ignore = ["apps/server", "database", ".agents/skills"]
 
 [conditional.'project_kind == "server"']
 ignore = ["apps/cli"]

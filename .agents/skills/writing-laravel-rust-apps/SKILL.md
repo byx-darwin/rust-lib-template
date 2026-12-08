@@ -1,0 +1,22 @@
+---
+name: writing-laravel-rust-apps
+description: Use when adding or changing Laravel routes, handlers, middleware, configuration, or application wiring in a generated Laravel + Volo-HTTP server.
+---
+
+# Writing Laravel for Rust applications
+
+## Locate documentation for the resolved version
+
+1. In the generated workspace, check `apps/server/Cargo.toml` for the Laravel version constraint and enabled features. Check `Cargo.lock` for the resolved version.
+2. Run `cargo metadata --format-version 1 --locked --offline`. If host filtering is needed, pass the `host` value from `rustc -vV` to `--filter-platform`. Select the dependency named `laravel-rust` from `packages` and use the `docs/` sibling of its `manifest_path`.
+3. Read `documentation.md` for the index and the exact guide for the change. If the lockfile or registry source is absent, use the exact version in the manifest when available and read that release's sources on [docs.rs](https://docs.rs/crate/laravel-rust/). Resolve the version before relying on a version-specific API.
+
+## Work with the generated server
+
+- `apps/server/src/main.rs` builds the Laravel application and registers routes, selected modules, and the Volo implementation of `serve`. Use `routing.api` or `routing.web` as appropriate. The API group supplies the `/api` prefix. The web group is where the selected session middleware runs.
+- `apps/server/src/volo_adapter.rs` adapts the completed Laravel router to Volo. Keep connection metadata, body conversion, and streaming in the adapter. Keep routing, validation, and middleware with Laravel.
+- Keep handlers resource-oriented. Decode input, authorize the action, call the domain operation, and return a Laravel response. Extract shared work into its owning module when a route, job, or command also needs it.
+- Check the server manifest and application configuration before using a database driver, guard, view engine, or frontend stack.
+- Run console commands from the workspace root with `cargo run --locked -p example-server -- route:list`, substituting the actual server package name. Use `make run-server` to serve the generated project.
+
+Read `routing.md`, `handlers.md`, `middleware.md`, `requests.md`, `responses.md`, and `configuration.md` for these interfaces. For changed behavior, see the [testing skill](../testing-laravel-rust-apps/SKILL.md) and the [input skill](../validation-and-input/SKILL.md).
