@@ -21,17 +21,42 @@ clap.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["tokio"] }
 http-body = "1"
 motore = "0.4.1"
+serde_json.workspace = true
+tracing.workspace = true
+time = { version = "0.3", features = ["formatting", "parsing"] }
+regex = "1"
+sqlparser = { version = "=0.64.0", default-features = false, features = ["std"] }
+{%- if traceway %}
+opentelemetry = { version = "0.33", default-features = false, features = ["logs", "metrics", "trace"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["logs", "metrics", "trace"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["logs", "metrics", "trace", "http-proto", "reqwest-client", "reqwest-rustls"] }
+async-trait = "0.1"
+bytes = "1"
+http = "1"
+opentelemetry-http = { version = "0.33", default-features = false, features = ["reqwest"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+{%- endif %}
 tokio = { workspace = true, features = ["net"] }
 tower = { version = "0.5.3", features = ["util"] }
 tracing-subscriber.workspace = true
 volo = "0.12.5"
 volo-http = { version = "=0.5.7", default-features = false, features = ["http1", "server"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
+
 [dependencies.laravel]
 package = "laravel-rust"
 version = "=0.2.0"
 default-features = false
 features = [
+{%- if traceway %}
+    "opentelemetry",
+{%- endif %}
 {%- if laravel_database != "none" %}
     "database-{{ laravel_database }}",
 {%- endif %}
@@ -45,3 +70,6 @@ features = [
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

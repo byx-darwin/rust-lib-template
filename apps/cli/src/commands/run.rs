@@ -17,19 +17,14 @@ pub struct RunArgs {
 
 /// Execute the run command.
 ///
-/// Loads configuration from XDG paths, builds a core `Config`,
-/// performs a small async operation, and logs progress with
-/// `tracing`.
+/// Builds the core `Config` from the loaded settings, performs a small
+/// async operation, and logs progress with `tracing`.
 ///
 /// # Errors
 ///
-/// Returns a [`miette::Report`] if configuration cannot be loaded
-/// or if the core `Config` name is invalid.
-pub async fn run(args: RunArgs) -> Result<()> {
+/// Returns a [`miette::Report`] if the core `Config` name is invalid.
+pub async fn run(args: RunArgs, cli_config: crate::config::CliConfig) -> Result<()> {
     use {{ project-name | replace: "-", "_" }}_core::Config;
-
-    // Load layered CLI configuration
-    let cli_config = crate::config::CliConfig::load()?;
 
     // CLI args override config file / defaults
     let name = args
@@ -41,8 +36,8 @@ pub async fn run(args: RunArgs) -> Result<()> {
     // Build core domain config (validates non-empty name)
     let core_config = Config::new(name).map_err(|e| miette!("{e}"))?;
 
-    let core_config = if let Some(ref desc) = cli_config.description {
-        core_config.with_description(desc.clone())
+    let core_config = if let Some(desc) = cli_config.description {
+        core_config.with_description(desc)
     } else {
         core_config
     };

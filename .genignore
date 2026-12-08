@@ -17,3 +17,6 @@ secrets/
 /ruvector.db
 /ruvector.db-*
 /scripts/*generated-skills*
+
+# Maintainer design with local prototype evidence.
+/specs/logging-system-design.md

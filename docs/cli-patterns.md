@@ -206,44 +206,13 @@ fn load_config() -> Result<Cli, CliError> {
 
 ## 5. Output and Color
 
-Logging should adapt to the output target:
+The starter’s `run` command writes one `Config:` result line to stdout. Operational logs and diagnostics go to stderr. When stderr is a terminal the logger emits human-readable text. Redirected stderr contains one JSON object per log event. `CLICOLOR_FORCE` set to a value other than `0` forces text even on a pipe. Setting `NO_COLOR` disables ANSI in text output.
 
-```rust
-use tracing_subscriber::{fmt, EnvFilter, layer::SubscriberExt};
-
-fn setup_logging(cli: &Cli) {
-    let is_terminal = atty::is(atty::Stream::Stdout);
-    let use_color = match (std::env::var("NO_COLOR"), std::env::var("CLICOLOR")) {
-        (Ok(_), _) => false,
-        (_, Ok(ref v)) if v == "0" => false,
-        _ => is_terminal,
-    };
-
-    let subscriber = tracing_subscriber::registry()
-        .with(EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| EnvFilter::new(&cli.log_level)));
-
-    if is_terminal {
-        subscriber
-            .with(fmt::layer()
-                .with_ansi(use_color)
-                .with_target(false))
-            .init();
-    } else {
-        subscriber
-            .with(fmt::layer()
-                .json()
-                .with_current_span(false))
-            .init();
-    }
-}
+```sh
+RUST_LOG=debug {{ project-name }} run --name demo >result.txt 2>events.jsonl
 ```
 
-Rules:
-
-- Respect `NO_COLOR` (any value disables color) and `CLICOLOR=0` (explicit disable).
-- Use human-readable format when stdout is a TTY, JSON when piped.
-- Never use `println!` or `eprintln!` for operational output; use `tracing` for structured logging and reserve stderr for diagnostics.
+Help, version and completion output remain available with malformed configuration. See [CLI logging configuration](config.md#cli-logging) for the filter precedence and accepted values.
 
 ## 6. Temp Files
 

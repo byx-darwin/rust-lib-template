@@ -8,6 +8,7 @@
 
 use miette::{IntoDiagnostic, Result, WrapErr, miette};
 use serde::{Deserialize, Serialize};
+use tracing_subscriber::EnvFilter;
 
 /// Maximum length for the config name field.
 const MAX_NAME_LEN: usize = 256;
@@ -28,7 +29,7 @@ pub struct CliConfig {
     /// Enable verbose / debug output.
     pub verbose: bool,
     /// Tracing-filter log level (e.g. `info`, `debug`, `trace`).
-    pub log_level: String,
+    pub log_level: Option<String>,
 }
 
 impl Default for CliConfig {
@@ -37,13 +38,13 @@ impl Default for CliConfig {
             name: default_name(),
             description: None,
             verbose: false,
-            log_level: default_log_level(),
+            log_level: None,
         }
     }
 }
 
 impl CliConfig {
-    /// Validates all fields after deserialization.
+    /// Validate the loaded name and description before command-line overrides.
     fn validate(&self) -> Result<()> {
         if self.name.is_empty() {
             return Err(miette!("config name must not be empty"));
@@ -58,10 +59,6 @@ impl CliConfig {
                 "config description exceeds max length of {MAX_DESCRIPTION_LEN}B"
             ));
         }
-        // Validate log_level is a valid tracing directive
-        self.log_level
-            .parse::<tracing_subscriber::filter::Directive>()
-            .map_err(|e| miette!("invalid log_level '{}': {e}", self.log_level))?;
         Ok(())
     }
 
@@ -89,7 +86,13 @@ impl CliConfig {
         if let Some(config_dir) = dirs::config_dir() {
             let config_file = config_dir.join("{{ project-name }}").join("config.toml");
 
-            if config_file.exists() {
+            if config_file
+                .try_exists()
+                .into_diagnostic()
+                .wrap_err_with(|| {
+                    format!("Failed to locate config file: {}", config_file.display())
+                })?
+            {
                 const MAX_CONFIG_SIZE: u64 = 1_048_576; // 1 MB
 
                 let metadata = std::fs::metadata(&config_file)
@@ -119,16 +122,36 @@ impl CliConfig {
         if let Ok(val) = std::env::var("CLI_DESCRIPTION") {
             config.description = Some(val);
         }
-        if std::env::var("CLI_VERBOSE").is_ok() {
-            config.verbose = true;
-        }
-        if let Ok(val) = std::env::var("CLI_LOG_LEVEL") {
-            config.log_level = val;
-        }
-
         config.validate()?;
 
         Ok(config)
+    }
+
+    /// Resolve the selected logging source. Read lower-priority settings only as needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a diagnostic naming the source when its selected value is invalid.
+    pub fn log_filter(&self, verbose_flag: bool) -> Result<EnvFilter> {
+        if let Some(value) = log_env("RUST_LOG")? {
+            return parse_filter("RUST_LOG", &value);
+        }
+        if verbose_flag {
+            return Ok(EnvFilter::new("debug"));
+        }
+        if let Some(value) = log_env("CLI_LOG_LEVEL")? {
+            return parse_filter("CLI_LOG_LEVEL", &value);
+        }
+        let file_verbose = match log_env("CLI_VERBOSE")?.as_deref().map(str::trim) {
+            Some("true" | "1") => return Ok(EnvFilter::new("debug")),
+            Some("false" | "0") => false,
+            None => self.verbose,
+            Some(_) => return Err(miette!("CLI_VERBOSE must be true, false, 1 or 0")),
+        };
+        if let Some(value) = &self.log_level {
+            return parse_filter("TOML log_level", value);
+        }
+        Ok(EnvFilter::new(if file_verbose { "debug" } else { "info" }))
     }
 }
 
@@ -136,6 +159,17 @@ fn default_name() -> String {
     "{{ project-name }}".to_string()
 }
 
-fn default_log_level() -> String {
-    "info".to_string()
+fn log_env(name: &str) -> Result<Option<String>> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(miette!("{name} must contain valid Unicode")),
+    }
+}
+
+fn parse_filter(source: &str, value: &str) -> Result<EnvFilter> {
+    if value.trim().is_empty() {
+        return Err(miette!("{source} must contain a nonempty tracing filter"));
+    }
+    EnvFilter::try_new(value).map_err(|error| miette!("Invalid {source} filter: {error}"))
 }

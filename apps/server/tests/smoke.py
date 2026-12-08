@@ -2,6 +2,7 @@
 
 import base64
 import http.client
+import json
 from http.cookies import SimpleCookie
 import os
 from pathlib import Path
@@ -19,12 +20,14 @@ HAS_VIEWS = "{{ laravel_views }}" == "true"
 
 
 class ServerSmokeTest(unittest.TestCase):
-    def start_server(self, *arguments, address="127.0.0.1:0"):
+    def start_server(self, *arguments, address="127.0.0.1:0", app_env="production", dotenv=None, **settings):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
+        if dotenv is not None:
+            (Path(self.directory.name) / ".env").write_text(dotenv, encoding="utf-8")
         log = Path(self.directory.name) / "server.log"
         environment = {
-            **os.environ, "APP_ENV": "production", "SERVER_ADDR": address
+            **os.environ, "APP_ENV": app_env, "SERVER_ADDR": address, **settings
         }
         environment.pop("APP_URL", None)
         if HAS_SESSION:
@@ -33,27 +36,28 @@ class ServerSmokeTest(unittest.TestCase):
             environment["SESSION_SECURE_COOKIE"] = "false"
             environment["SESSION_COOKIE"] = "smoke_session"
 
-        with log.open("wb") as output:
+        self.stderr_path = Path(self.directory.name) / "stderr.log"
+        with log.open("wb") as output, self.stderr_path.open("wb") as errors:
             self.server = subprocess.Popen(
                 [BINARY, *arguments],
                 cwd=self.directory.name,
                 env=environment,
                 stdout=output,
-                stderr=subprocess.STDOUT,
+                stderr=errors,
             )
         self.addCleanup(self.stop_server)
 
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             if self.server.poll() is not None:
-                self.fail(f"server exited before listening ({self.server.returncode})\n{log.read_text()}")
+                self.fail(f"server exited before listening ({self.server.returncode})\n{log.read_text()}\n{self.stderr_path.read_text()}")
             for line in log.read_text().splitlines():
                 if line.startswith("Listening on "):
                     host, port = line.removeprefix("Listening on ").rsplit(":", 1)
                     self.address = ("127.0.0.1" if host == "0.0.0.0" else host, int(port))
                     return
             time.sleep(0.05)
-        self.fail(f"server did not announce a listener\n{log.read_text()}")
+        self.fail(f"server did not announce a listener\n{log.read_text()}\n{self.stderr_path.read_text()}")
 
     def stop_server(self):
         if self.server.poll() is None:
@@ -73,6 +77,35 @@ class ServerSmokeTest(unittest.TestCase):
             self.fail(f"HTTP {response.status} for {route}: {response.read(512)!r}")
         return response
 
+    def test_json_access_log_goes_to_stderr(self):
+        self.start_server(app_env="local", LOG_FORMAT="json", LOG_CHANNEL="stderr", RUST_LOG="info")
+        self.request("/api/version").read()
+        self.stop_server()
+        events = [json.loads(line) for line in self.stderr_path.read_text().splitlines()
+                  if line.startswith("{")]
+        self.assertTrue(any(row.get("target") == "laravel::request"
+                            and row.get("fields", {}).get("status") == 200 for row in events), events)
+        stdout = (Path(self.directory.name) / "server.log").read_text()
+        self.assertNotIn("GET /api/version", stdout)
+
+    def test_local_warn_suppresses_access_log(self):
+        self.start_server(app_env="local", LOG_FORMAT="json", LOG_CHANNEL="stderr", RUST_LOG="warn")
+        self.request("/api/version").read()
+        self.stop_server()
+        self.assertNotIn("GET /api/version", self.stderr_path.read_text())
+
+    def test_daily_settings_report_how_to_migrate(self):
+        for setting in ("LOG_CHANNEL=stderr,daily", "LOG_DAILY_CUSTOM=old-policy"):
+            with self.subTest(setting=setting), tempfile.TemporaryDirectory() as root:
+                (Path(root) / ".env").write_text(setting + "\n", encoding="utf-8")
+                env = {key: value for key, value in os.environ.items()
+                       if key != "LOG_CHANNEL" and not key.startswith("LOG_DAILY_")}
+                result = subprocess.run([BINARY, "route:list"], cwd=root, env=env,
+                                        capture_output=True, text=True, timeout=8)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("APP_LOG_BOUNDED_FILE", result.stdout + result.stderr)
+                self.assertFalse((Path(root) / "storage/logs/bounded").exists())
+
     def test_health_and_selected_view(self):
         self.start_server()
         self.assertEqual(self.request("/health").read(), b"ok")
@@ -82,6 +115,10 @@ class ServerSmokeTest(unittest.TestCase):
             self.assertIn(b"Laravel view served through Volo-HTTP", self.request("/preview").read())
         else:
             self.request("/preview", expected_status=404).read()
+
+    def test_deployed_version(self):
+        self.start_server(app_env="staging", APP_VERSION="v1.0.0+gabc1234", OTEL_RESOURCE_ATTRIBUTES="")
+        self.assertEqual(self.request("/api/version").read(), b"v1.0.0+gabc1234")
 
     def test_laravel_session_on_a_new_connection(self):
         self.start_server("serve")

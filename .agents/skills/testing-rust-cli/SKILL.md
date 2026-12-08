@@ -11,7 +11,13 @@ Use the [existing assert_cmd tests](../../../apps/cli/tests/integration_test.rs)
 cargo test --manifest-path apps/cli/Cargo.toml --test integration_test
 ```
 
-The starter runs two tests, for help and version. The `.trycmd` examples in `apps/cli/tests/cmd/` have no runner.
+The Rust tests cover help and version. For logging changes, build the CLI and run [the process-level suite](../../../apps/cli/tests/logging_contract.py) on Linux or macOS. Pass the actual generated binary path:
+
+```sh
+python3 apps/cli/tests/logging_contract.py target/debug/<project-name>
+```
+
+It exercises the filter precedence matrix, invalid selected values, malformed files, completions, JSON records, forced colors and independent stdout/stderr redirection with real PTYs. The `.trycmd` examples in `apps/cli/tests/cmd/` have no runner.
 
 | Exercise | Assertion |
 | --- | --- |

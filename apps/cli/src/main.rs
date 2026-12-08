@@ -21,15 +21,15 @@ mod config;
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use commands::{completions::Shell, run::RunArgs};
+use config::CliConfig;
 use is_terminal::IsTerminal;
+use miette::{IntoDiagnostic, WrapErr};
+use tracing_subscriber::EnvFilter;
 
 fn main() -> std::process::ExitCode {
     // Reset SIGPIPE on Unix so broken pipes exit cleanly
     #[cfg(unix)]
     reset_sigpipe();
-
-    // Initialize tracing subscriber (TTY-aware, respects NO_COLOR)
-    init_tracing();
 
     // Build version string: pkg version + short git hash
     let git_hash = built_info::GIT_COMMIT_HASH_SHORT.unwrap_or("unknown");
@@ -46,23 +46,12 @@ fn main() -> std::process::ExitCode {
         Err(e) => e.exit(),
     };
 
-    // Completions are purely synchronous -- generate and exit
-    if let Commands::Completions { ref shell } = cli.command {
-        return commands::completions::generate::<Cli>(shell);
-    }
-
-    // Build the async runtime for the Run subcommand
-    let rt = match tokio::runtime::Runtime::new() {
-        Ok(rt) => rt,
-        Err(e) => {
-            let report = miette::miette!("Failed to create async runtime: {e}");
-            eprintln!("{report:?}");
-            return std::process::ExitCode::from(1);
-        }
+    let args = match cli.command {
+        Commands::Completions { shell } => return commands::completions::generate::<Cli>(&shell),
+        Commands::Run(args) => args,
     };
 
-    // Block on the async main, handling graceful shutdown signals
-    match rt.block_on(async_main(cli)) {
+    match run(args, cli.verbose) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e:?}");
@@ -71,15 +60,19 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-/// Async entry point that wires graceful shutdown into the main flow.
-async fn async_main(cli: Cli) -> miette::Result<()> {
-    let Commands::Run(args) = cli.command else {
-        // Completions handled before the runtime was created
-        return Ok(());
-    };
+fn run(args: RunArgs, verbose: bool) -> miette::Result<()> {
+    let config = CliConfig::load()?;
+    init_tracing(config.log_filter(verbose)?);
+    let runtime = tokio::runtime::Runtime::new()
+        .into_diagnostic()
+        .wrap_err("Failed to create async runtime")?;
+    runtime.block_on(async_main(args, config))
+}
 
+/// Async entry point that wires graceful shutdown into the main flow.
+async fn async_main(args: RunArgs, config: CliConfig) -> miette::Result<()> {
     tokio::select! {
-        result = commands::run::run(args) => result,
+        result = commands::run::run(args, config) => result,
         () = async {
             match tokio::signal::ctrl_c().await {
                 Ok(()) => tracing::info!("Received shutdown signal, exiting gracefully"),
@@ -98,10 +91,7 @@ async fn async_main(cli: Cli) -> miette::Result<()> {
 ///   set (non-zero), which forces human-readable output with colour.
 /// - `NO_COLOR` always disables ANSI escape sequences regardless of output target or
 ///   `CLICOLOR_FORCE`.
-fn init_tracing() {
-    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-
+fn init_tracing(env_filter: EnvFilter) {
     let is_tty = std::io::stderr().is_terminal();
     let no_color = std::env::var("NO_COLOR").is_ok();
     let force_color = std::env::var("CLICOLOR_FORCE").is_ok_and(|value| value != "0");
@@ -109,17 +99,13 @@ fn init_tracing() {
     let use_json = !is_tty && !force_color;
     let use_ansi = !no_color && (is_tty || force_color);
 
+    let formatter = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(env_filter);
     if use_json {
-        tracing_subscriber::fmt()
-            .with_env_filter(env_filter)
-            .json()
-            .init();
+        formatter.json().init();
     } else {
-        tracing_subscriber::fmt()
-            .with_env_filter(env_filter)
-            .with_ansi(use_ansi)
-            .with_target(false)
-            .init();
+        formatter.with_ansi(use_ansi).with_target(false).init();
     }
 }
 

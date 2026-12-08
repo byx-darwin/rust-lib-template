@@ -2,6 +2,8 @@
 exclude = [
     # Keep skill guides and third-party notices verbatim.
     ".agents/skills/**",
+    # GitHub Actions evaluates its own expressions.
+    ".github/workflows/build.yml",
     # Tool-specific configs (not needed in generated projects)
     "cliff.toml",
     ".cursor/*",
@@ -28,6 +30,7 @@ project_kind = { prompt = "Project type (cli, server, or both)", type = "string"
 [conditional.'project_kind == "cli"']
 ignore = [
     "apps/server",
+    "Cross.toml",
     "database",
     ".agents/skills/auth-and-authorization",
     ".agents/skills/database-and-models",
@@ -59,3 +62,7 @@ laravel_database = { prompt = "Laravel database", type = "string", choices = ["n
 laravel_redis = { prompt = "Use Redis for Laravel cache?", type = "bool", default = false }
 laravel_queue = { prompt = "Laravel queue driver", type = "string", choices = ["sync", "redis"], default = "sync" }
 laravel_views = { prompt = "Enable Laravel MiniJinja views?", type = "bool", default = false }
+traceway = { prompt = "Enable Traceway logs, tracing and metrics (OTLP/HTTP)?", type = "bool", default = false }
+
+[conditional.'traceway == false']
+ignore = ["apps/server/src/traceway.rs", "apps/server/src/traceway", "apps/server/tests/traceway.py"]

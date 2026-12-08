@@ -1,6 +1,20 @@
 # Configuration
 
-`{{ project-name }}` resolves configuration from four layers, each overriding the previous.
+## CLI logging
+
+The generated CLI reads the platform configuration directory’s `{{ project-name }}/config.toml` when executing `run`. It selects its logging filter in the following order.
+
+1. `RUST_LOG`.
+2. `--verbose` or `-v` selects debug.
+3. `CLI_LOG_LEVEL`.
+4. `CLI_VERBOSE=true` or `1` selects debug.
+5. An explicit TOML `log_level`, including `"info"`.
+6. TOML `verbose = true` selects debug.
+7. The default is info.
+
+`CLI_VERBOSE=false` and `0` turn off TOML verbose. All four accepted boolean strings allow surrounding whitespace. A chosen filter supports tracing EnvFilter syntax such as `warn,my_app=debug`. A blank or invalid chosen filter, or an invalid boolean used to select the filter, exits with status 1 and reports its source on stderr. In earlier generated CLIs an invalid `RUST_LOG` fell back to info and any present `CLI_VERBOSE` enabled the loaded boolean. Malformed TOML and incorrect field types fail when `run` loads the file. Help, version and completions bypass application configuration.
+
+The remaining sections illustrate ways to extend configuration in your own application. The starter reads `CLI_NAME` and `CLI_DESCRIPTION` for the run settings.
 
 ## Priority (lowest to highest)
 

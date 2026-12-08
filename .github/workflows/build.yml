@@ -14,6 +14,9 @@ on:
 permissions:
   contents: read
 
+env:
+  APP_BUILD_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+
 jobs:
   # ── PR checks: fast feedback ─────────────────────────────────
   build-rust:
@@ -108,6 +111,24 @@ jobs:
         working-directory: ${{ steps.project.outputs.directory }}
         run: cargo test --locked --workspace --all-features
 
+      - name: Exercise Windows file rotation and hard-link protection
+        if: runner.os == 'Windows' && hashFiles('cargo-generate.toml') != ''
+        shell: bash
+        run: |
+          source_dir=$(mktemp -d)
+          git archive HEAD | tar -xf - -C "$source_dir"
+          cargo +stable generate --path "$source_dir" --destination "$RUNNER_TEMP" --name template-storage-ci --vcs none --no-workspace --silent --define 'project_kind=server' --define 'description=Windows storage tests'
+          cd "$RUNNER_TEMP/template-storage-ci"
+          cargo generate-lockfile
+          cargo test --locked -p template-storage-ci-server bounded_file::
+
+      - name: Set up Python for generated project checks
+        if: runner.os == 'Linux' && hashFiles('cargo-generate.toml') != ''
+        uses: actions/setup-python@v5
+        with:
+          # github-slugger 0.0.3 fails to import on Python 3.14.
+          python-version: '3.11'
+
       - name: Verify generated skills and exercise server and combined templates
         if: runner.os == 'Linux' && hashFiles('cargo-generate.toml') != ''
         shell: bash
@@ -117,13 +138,14 @@ jobs:
           "$skills_python" -m pip install -r scripts/generated-skills-requirements.txt
           "$skills_python" scripts/test-generated-skills.py
           "$skills_python" scripts/check-generated-skills.py cli "${{ steps.project.outputs.directory }}"
+          python3 "${{ steps.project.outputs.directory }}/apps/cli/tests/logging_contract.py" "${{ steps.project.outputs.directory }}/target/debug/template-ci"
           source_dir=$(mktemp -d)
           git archive HEAD | tar -xf - -C "$source_dir"
           for kind in server both; do
             name="template-$kind-ci"
             options=()
             if [[ "$kind" == both ]]; then
-              options=(--define laravel_session=memory --define laravel_database=sqlite --define laravel_views=true)
+              options=(--define laravel_session=memory --define laravel_database=sqlite --define laravel_views=true --define traceway=true)
             fi
             cargo +stable generate --path "$source_dir" --destination "$RUNNER_TEMP" --name "$name" --vcs none --no-workspace --silent --define 'description=Generated template CI project' --define "project_kind=$kind" "${options[@]}"
             "$skills_python" scripts/check-generated-skills.py "$kind" "$RUNNER_TEMP/$name"
@@ -145,6 +167,12 @@ jobs:
               cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
               cargo test --locked --workspace --all-features
               python3 apps/server/tests/smoke.py "target/debug/$name-server"
+              python3 apps/server/tests/bounded_file.py "target/debug/$name-server"
+              if [[ "$kind" == both ]]; then
+                python3 apps/cli/tests/logging_contract.py "target/debug/$name"
+                "$skills_python" -m pip install opentelemetry-proto==1.46.1
+                "$skills_python" apps/server/tests/traceway.py "target/debug/$name-server"
+              fi
               cargo deny check
               cargo audit
             )

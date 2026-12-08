@@ -1,0 +1,2 @@
+[build.env]
+passthrough = ["APP_BUILD_VERSION"]

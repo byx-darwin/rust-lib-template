@@ -5,7 +5,13 @@
     reason = "Laravel and Volo use different versions of transitive dependencies"
 )]
 
-mod telemetry;
+mod bounded_file;
+mod deployment;
+mod logging;
+pub mod order_logging;
+{%- if traceway %}
+mod traceway;
+{%- endif %}
 mod volo_adapter;
 
 use std::{
@@ -37,20 +43,40 @@ fn main() -> Result<ExitCode> {
     let public_url = env
         .get::<String>("APP_URL")
         .unwrap_or_else(|| default_app_url(address));
-    let log_filter = env.get::<String>("RUST_LOG");
+    logging::check_legacy_config(&env)?;
+    let file_filter = bounded_file::filter(&env);
+{%- if traceway %}
+    traceway::prepare(&env)?;
+{%- endif %}
     env.validate()?;
-    telemetry::init(log_filter.as_deref())?;
 
-    Ok(application(env)
+    let result = application(env)
         .with_env("APP_URL", public_url)
         .with_config(move |config, _| {
             config.server.host = address.ip().to_string();
             config.server.port = address.port();
         })
+{%- if traceway %}
+        .with_logging(traceway::install_layer)
+        .booted(|app| async move {
+{%- else %}
+        .booted(|_| async {
+{%- endif %}
+            logging::check_legacy_variables()?;
+{%- if traceway %}
+            traceway::start(app.config()).await?;
+{%- endif %}
+            Ok::<_, laravel::Error>(())
+        })
+        .with_logging(move |layers, _| logging::install(layers, file_filter))
         .with_commands(|commands, _| {
             commands.add::<VoloServe>();
         })
-        .run())
+        .run();
+{%- if traceway %}
+    traceway::shutdown();
+{%- endif %}
+    Ok(result)
 }
 
 fn default_app_url(address: SocketAddr) -> String {
@@ -89,6 +115,7 @@ fn application(env: Env) -> ApplicationBuilder {
                 .filter(|(key, _)| env.get::<String>(key).is_none()),
         )
         .replace_env(env)
+        .with_config(deployment::configure)
 {%- if laravel_database != "none" %}
         .with_migrations(migrations())
 {%- endif %}
@@ -104,8 +131,8 @@ fn application(env: Env) -> ApplicationBuilder {
             views.namespace("server", laravel::embed!("resources/views"));
         })
 {%- endif %}
-        .with_routing(|routing, _| {
-            use {{ project-name | replace: "-", "_" }}_core::VERSION;
+        .with_routing(|routing, config| {
+            let version = config.section::<deployment::Deployment>().version.clone();
 
             routing.routes(|routes| {
                 routes.get("/health", || async { "ok" });
@@ -116,8 +143,8 @@ fn application(env: Env) -> ApplicationBuilder {
                 });
 {%- endif %}
             });
-            routing.api(|routes| {
-                routes.get("/version", || async { VERSION });
+            routing.api(move |routes| {
+                routes.get("/version", move || std::future::ready(version.clone()));
             });
 {%- if laravel_session != "off" %}
             routing.web(|routes| {
@@ -149,6 +176,7 @@ impl VoloServe {
         app.encrypter()
             .context("set APP_KEY before serving Web sessions")?;
 {%- endif %}
+        let _file_guard = bounded_file::start(app.config())?;
         let config = &app.config().server;
         let host = self.host.as_deref().unwrap_or(&config.host);
         let port = self.port.unwrap_or(config.port);
@@ -157,9 +185,10 @@ impl VoloServe {
             .with_context(|| format!("failed to listen on {host} port {port}"))?;
         console.line(format!("Listening on {}", listener.local_addr()?));
 
-        Server::new(volo_adapter::LaravelService(app.clone().into_router()))
+        let result = Server::new(volo_adapter::LaravelService(app.clone().into_router()))
             .run(DefaultIncoming::from(listener))
-            .await
+            .await;
+        result
             .map_err(Error::from_boxed)
             .context("Volo-HTTP server failed")?;
         Ok(())
