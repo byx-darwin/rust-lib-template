@@ -116,7 +116,7 @@ confidence-threshold = 0.6
 # aren't accepted for every possible crate as with the normal allow list
 exceptions = [
 {%- if project_kind != "cli" %}
-  { crate = "winx@=0.36.5", allow = ["Apache-2.0 WITH LLVM-exception"] },
+  { crate = "winx@0.36.5", allow = ["Apache-2.0 WITH LLVM-exception"] },
 {%- endif %}
   # Each entry is the crate and version constraint, and its specific allow
   # list
