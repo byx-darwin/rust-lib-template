@@ -27,10 +27,29 @@ description = { prompt = "Short description", type = "string", default = "A Rust
 project_kind = { prompt = "Project type (cli, server, or both)", type = "string", choices = ["cli", "server", "both"], default = "cli" }
 
 [conditional.'project_kind == "cli"']
-ignore = ["apps/server", "database", ".agents/skills"]
+ignore = [
+    "apps/server",
+    "database",
+    ".agents/skills/auth-and-authorization",
+    ".agents/skills/database-and-models",
+    ".agents/skills/inertia-frontend",
+    ".agents/skills/queues-and-workflows",
+    ".agents/skills/testing-laravel-rust-apps",
+    ".agents/skills/upgrading-laravel-rust",
+    ".agents/skills/validation-and-input",
+    ".agents/skills/writing-laravel-rust-apps",
+    ".agents/skills/UPSTREAM.md",
+    ".agents/skills/LICENSE.laravel-rust.md",
+]
 
 [conditional.'project_kind == "server"']
-ignore = ["apps/cli"]
+ignore = [
+    "apps/cli",
+    ".agents/skills/rust-cli-commands",
+    ".agents/skills/rust-cli-configuration",
+    ".agents/skills/rust-cli-io-and-errors",
+    ".agents/skills/testing-rust-cli",
+]
 
 [conditional.'project_kind != "cli"']
 ignore = ["Cargo.lock"]

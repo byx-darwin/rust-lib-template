@@ -8,3 +8,12 @@ target/
 *.pem
 *.key
 secrets/
+/.local/release-verification/
+/.swarm/
+/.claude-flow/
+/.claude/
+/.codegraph/
+/.mcp.json
+/ruvector.db
+/ruvector.db-*
+/scripts/*generated-skills*

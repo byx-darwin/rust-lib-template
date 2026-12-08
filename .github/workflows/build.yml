@@ -108,10 +108,15 @@ jobs:
         working-directory: ${{ steps.project.outputs.directory }}
         run: cargo test --locked --workspace --all-features
 
-      - name: Verify server and combined templates
+      - name: Verify generated skills and exercise server and combined templates
         if: runner.os == 'Linux' && hashFiles('cargo-generate.toml') != ''
         shell: bash
         run: |
+          python3 -m venv "$RUNNER_TEMP/skills-venv"
+          skills_python="$RUNNER_TEMP/skills-venv/bin/python"
+          "$skills_python" -m pip install -r scripts/generated-skills-requirements.txt
+          "$skills_python" scripts/test-generated-skills.py
+          "$skills_python" scripts/check-generated-skills.py cli "${{ steps.project.outputs.directory }}"
           source_dir=$(mktemp -d)
           git archive HEAD | tar -xf - -C "$source_dir"
           for kind in server both; do
@@ -121,6 +126,7 @@ jobs:
               options=(--define laravel_session=memory --define laravel_database=sqlite --define laravel_views=true)
             fi
             cargo +stable generate --path "$source_dir" --destination "$RUNNER_TEMP" --name "$name" --vcs none --no-workspace --silent --define 'description=Generated template CI project' --define "project_kind=$kind" "${options[@]}"
+            "$skills_python" scripts/check-generated-skills.py "$kind" "$RUNNER_TEMP/$name"
             (
               cd "$RUNNER_TEMP/$name"
               test -f apps/server/Cargo.toml

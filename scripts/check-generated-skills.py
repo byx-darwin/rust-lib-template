@@ -1,0 +1,120 @@
+"""Verify generated Skills using Python 3.10+ and generated-skills-requirements.txt."""
+
+import argparse
+import re
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from github_slugger import GithubSlugger
+from markdown_it import MarkdownIt
+import yaml
+
+
+CLI = {"rust-cli-commands", "rust-cli-configuration", "rust-cli-io-and-errors", "testing-rust-cli"}
+LARAVEL = {
+    "auth-and-authorization",
+    "database-and-models",
+    "inertia-frontend",
+    "queues-and-workflows",
+    "testing-laravel-rust-apps",
+    "upgrading-laravel-rust",
+    "validation-and-input",
+    "writing-laravel-rust-apps",
+}
+NOTICES = {"UPSTREAM.md", "LICENSE.laravel-rust.md"}
+MARKDOWN = MarkdownIt("commonmark").enable("table")
+FRONTMATTER = re.compile(r"\A---\n(.*?)\n---(?:\n|\Z)", re.DOTALL)
+
+
+class SkillLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        mapping = super().construct_mapping(node, deep=deep)
+        if len(mapping) != len(node.value):
+            raise ValueError("duplicate YAML key")
+        return mapping
+
+
+def destinations(tokens):
+    for token in tokens:
+        for child in token.children or []:
+            if child.type == "link_open":
+                yield child.attrs["href"]
+
+
+def heading_ids(document):
+    tokens = MARKDOWN.parse(FRONTMATTER.sub("", document, count=1))
+    slugger = GithubSlugger()
+    ids = set()
+    for index, token in enumerate(tokens):
+        if token.type == "heading_open":
+            inline = tokens[index + 1]
+            title = "".join(
+                " " if part.type in ("softbreak", "hardbreak") else part.content
+                for part in inline.children or []
+                if part.type in ("text", "code_inline", "softbreak", "hardbreak")
+            )
+            ids.add(slugger.slug(title))
+    return ids
+
+
+def check_guide(file):
+    content = file.read_text(encoding="utf-8")
+    header = FRONTMATTER.match(content)
+    if not header:
+        raise ValueError(f"{file}: missing YAML frontmatter")
+    try:
+        metadata = yaml.load(header[1], Loader=SkillLoader)
+    except (yaml.YAMLError, ValueError) as error:
+        raise ValueError(f"{file}: invalid frontmatter: {error}") from error
+    if not isinstance(metadata, dict) or metadata.get("name") != file.parent.name:
+        raise ValueError(f"{file}: name must match its directory")
+    description = metadata.get("description")
+    if not isinstance(description, str) or not description.strip():
+        raise ValueError(f"{file}: description must be a nonempty string")
+
+    for link in destinations(MARKDOWN.parse(content[header.end():])):
+        url = urlsplit(link)
+        if url.scheme or url.netloc:
+            continue
+        target = file.parent / unquote(url.path) if url.path else file
+        if not target.is_file():
+            raise ValueError(f"{file}: missing link target: {link}")
+        if url.fragment and target.suffix.lower() == ".md":
+            if unquote(url.fragment) not in heading_ids(target.read_text(encoding="utf-8")):
+                raise ValueError(f"{file}: missing heading: {link}")
+
+
+def check(kind, project):
+    expected = {"cli": CLI, "server": LARAVEL, "both": CLI | LARAVEL}[kind]
+    root = project / ".agents/skills"
+    source = Path(__file__).resolve().parents[1] / ".agents/skills"
+    guides = {f"{name}/SKILL.md" for name in expected}
+    files = set() if kind == "cli" else NOTICES.copy()
+    for name in expected:
+        files.update(p.relative_to(source).as_posix() for p in (source / name).rglob("*") if p.is_file())
+    actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+    if actual != files or guides - actual:
+        raise ValueError(f"{kind}: missing {(files | guides) - actual}, unexpected {actual - files}")
+
+    index = (project / "CLAUDE.md").read_text(encoding="utf-8")
+    prefix = ".agents/skills/"
+    links = [url[len(prefix):] for url in destinations(MARKDOWN.parse(index)) if url.startswith(prefix)]
+    if sorted(links) != sorted(guides):
+        raise ValueError(f"{kind}: incorrect skill index {links}")
+
+    for relative in sorted(files):
+        file = root / relative
+        if file.read_bytes() != (source / relative).read_bytes():
+            raise ValueError(f"modified {file}")
+        if relative in guides:
+            check_guide(file)
+
+    print(f"{kind}: verified {len(guides)} skills and their index")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kind", choices=("cli", "server", "both"))
+    parser.add_argument("project", type=Path)
+    args = parser.parse_args()
+    check(args.kind, args.project)

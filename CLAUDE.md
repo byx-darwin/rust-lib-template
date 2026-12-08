@@ -34,6 +34,19 @@ This repository is a reusable Rust 2024 workspace template. These rules are mand
 - For specs, inspect `specs/`, place new files there, name them `{feature-name}-{type}.md`, and update `specs/index.md`.
 - For docs, inspect `docs/`, place new files there, and update `docs/index.md`. If documentation was not explicitly requested but is useful, still place it under `docs/`.
 
+{% if project_kind != "server" -%}
+## CLI Skills
+
+Use these guides for the executable in `apps/cli`.
+
+| Task | Skill |
+| --- | --- |
+| Add a clap subcommand, flag, help text, or shell completion | [CLI commands](.agents/skills/rust-cli-commands/SKILL.md) |
+| Resolve configuration sources or validate a setting | [CLI configuration](.agents/skills/rust-cli-configuration/SKILL.md) |
+| Change output streams, diagnostics, colors, signals, or exit status | [CLI I/O and errors](.agents/skills/rust-cli-io-and-errors/SKILL.md) |
+| Test the generated binary from a caller's perspective | [CLI integration tests](.agents/skills/testing-rust-cli/SKILL.md) |
+
+{% endif -%}
 {% if project_kind != "cli" -%}
 ## Laravel Server Skills
 

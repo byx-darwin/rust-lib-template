@@ -17,9 +17,10 @@ Read `testing.md` and the relevant subsystem guide from the [resolved Laravel do
 
 ## Real HTTP connection
 
-Build the generated workspace and run its smoke test. Replace `example-server` with the actual server binary name.
+From the generated workspace root, initialize the lockfile if needed, build the workspace, and run its smoke test. Replace `example-server` with the actual server binary name.
 
 ```sh
+test -f Cargo.lock || cargo generate-lockfile
 cargo build --locked --workspace
 python3 apps/server/tests/smoke.py target/debug/example-server
 ```
