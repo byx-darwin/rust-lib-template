@@ -21,7 +21,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.18"
 tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "time", "signal"] }
-tracing = "0.1.44"
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 # CLI dependencies
