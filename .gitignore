@@ -2,7 +2,7 @@
 /database.sqlite*
 .vscode/
 
-# Ruflo / Claude-flow runtime state
+# Local agent and editor state
 .claude-flow/
 .swarm/
 .claude/
