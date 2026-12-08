@@ -164,7 +164,7 @@ jobs:
             os: ubuntu-latest
             ext: ""
             archive: tar.gz
-            setup: rustup target add x86_64-unknown-linux-musl
+            cross: true
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-latest
             ext: ""
@@ -193,48 +193,74 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install cargo-generate
+        if: hashFiles('cargo-generate.toml') != ''
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-generate@0.23.8
+
+      - name: Prepare release workspace
+        id: project
+        shell: bash
+        run: |
+          if [[ -f cargo-generate.toml ]]; then
+            cargo +stable generate --path . --name rust-lib-template --vcs none --no-workspace --silent --define 'description=Rust CLI template release'
+            echo 'directory=rust-lib-template' >> "$GITHUB_OUTPUT"
+          else
+            echo 'directory=.' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install cross-compilation toolchain
         if: matrix.cross
         uses: taiki-e/install-action@cross
 
-      - name: Setup target
-        if: matrix.setup
-        run: ${{ matrix.setup }}
-
       - name: Install Rust target
-        if: "!matrix.cross && !matrix.setup"
+        if: "!matrix.cross"
+        working-directory: ${{ steps.project.outputs.directory }}
         run: rustup target add ${{ matrix.target }}
 
       - name: Build release binary
         if: "!matrix.cross"
-        run: cargo build --release --target ${{ matrix.target }}
+        working-directory: ${{ steps.project.outputs.directory }}
+        run: cargo build --locked --release --target ${{ matrix.target }}
 
       - name: Build release binary (cross)
         if: matrix.cross
-        run: cross build --release --target ${{ matrix.target }}
+        working-directory: ${{ steps.project.outputs.directory }}
+        run: cross build --locked --release --target ${{ matrix.target }}
 
       - name: Package artifact
+        id: package
+        working-directory: ${{ steps.project.outputs.directory }}
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          EXE_EXT: ${{ matrix.ext }}
+          ARCHIVE_FORMAT: ${{ matrix.archive }}
         run: |
-          cd target/${{ matrix.target }}/release
-          BIN_NAME="{{ project-name }}${{ matrix.ext }}"
-          ARCHIVE_NAME="{{ project-name }}-${GITHUB_REF_NAME#v}-${{ matrix.target }}.${{ matrix.archive }}"
+          BIN_NAME=$(cargo metadata --locked --no-deps --format-version 1 | jq -ej '
+            [.packages[].targets[] | select(.kind == ["bin"]) | .name]
+            | if length == 1 then .[0] else error("Expected exactly one CLI binary target") end
+          ')
+          RELEASE_DIR="target/$TARGET/release"
+          ARCHIVE_NAME="$BIN_NAME-${GITHUB_REF_NAME#v}-$TARGET.$ARCHIVE_FORMAT"
+          cd "$RELEASE_DIR"
 
-          if [ "${{ matrix.archive }}" = "tar.gz" ]; then
-            tar czf "$ARCHIVE_NAME" "$BIN_NAME"
+          if [[ "$ARCHIVE_FORMAT" == tar.gz ]]; then
+            tar czf "$ARCHIVE_NAME" "$BIN_NAME$EXE_EXT"
           else
-            7z a "$ARCHIVE_NAME" "$BIN_NAME"
+            7z a -tzip "$ARCHIVE_NAME" "$BIN_NAME$EXE_EXT"
           fi
 
-          SHA256=$(sha256sum "$ARCHIVE_NAME" | cut -d' ' -f1)
-          echo "$SHA256  $ARCHIVE_NAME" > "${ARCHIVE_NAME}.sha256"
-          echo "archive=$ARCHIVE_NAME" >> "$GITHUB_ENV"
-          echo "sha256=$SHA256" >> "$GITHUB_ENV"
+          sha256sum -- "$ARCHIVE_NAME" > "$ARCHIVE_NAME.sha256"
+          printf 'archive=%s/%s\n' "$RELEASE_DIR" "$ARCHIVE_NAME" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/{{ project-name }}-*.tar.gz*
+          path: |
+            ${{ steps.project.outputs.directory }}/${{ steps.package.outputs.archive }}
+            ${{ steps.project.outputs.directory }}/${{ steps.package.outputs.archive }}.sha256
           if-no-files-found: error
 
   # ── GitHub Release ─────────────────────────────────────────
@@ -259,8 +285,9 @@ jobs:
           merge-multiple: true
 
       - name: Generate checksums file
+        working-directory: artifacts
         run: |
-          shasum -a 256 artifacts/*.tar.gz artifacts/*.zip > artifacts/checksums.sha256
+          sha256sum -- *.tar.gz *.zip > checksums.sha256
 
       - name: Generate changelog
         uses: orhun/git-cliff-action@v4
@@ -281,4 +308,4 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: artifacts/*.tar.gz
+          subject-checksums: artifacts/checksums.sha256
