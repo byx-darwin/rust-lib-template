@@ -5,16 +5,28 @@ help: ## Show this help
 		awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-22s\033[0m %s\n", $$1, $$2}'
 
 build: ## Compile the project
-	@cargo build
+	@cargo build --workspace
 
 check: ## Fast compile check (no codegen)
 	@cargo check --workspace --all-targets --all-features
 
+{% if project_kind == "server" -%}
+run: run-server ## Build and start the HTTP server
+{% else -%}
 run: ## Build and run the CLI with --help
 	@cargo run -- --help
+{% endif -%}
+{% unless project_kind == "cli" -%}
 
-test: ## Run tests with nextest
-	@cargo nextest run --all-features
+run-server: ## Build and start the HTTP server
+	@cargo run --package {{ project-name }}-server
+
+.PHONY: run-server
+{% endunless -%}
+
+test: ## Run tests with nextest and run doctests
+	@cargo nextest run --workspace --all-features
+	@cargo test --workspace --all-features --doc
 
 fmt: ## Check code formatting with nightly rustfmt
 	@cargo +nightly fmt -- --check
@@ -29,6 +41,8 @@ audit: ## Run security audit (deps + supply chain)
 	@cargo audit
 	@cargo vet check 2>/dev/null || echo "cargo-vet not configured; run 'cargo vet init' to set up"
 
+ci: lint test audit ## Run lint, tests, and dependency audit
+
 install-tools: ## Install development toolchain
 	@pip install pre-commit 2>/dev/null || echo "Install pre-commit manually"
 	@cargo install cargo-deny --locked 2>/dev/null || true
@@ -41,6 +55,10 @@ install-tools: ## Install development toolchain
 	@pre-commit install
 	@echo "Run 'pre-commit run --all-files' to verify."
 
+{% if project_kind == "server" -%}
+install: build ## Install the server binary locally
+	@cargo install --path apps/server
+{% else -%}
 install: build ## Install the CLI binary locally
 	@cargo install --path apps/cli
 
@@ -51,6 +69,9 @@ completions: build ## Generate shell completions (bash, zsh, fish)
 	@cargo run -- completions fish > completions/{{ project-name }}.fish
 	@echo "Completions generated in ./completions/"
 
+.PHONY: completions
+{% endif -%}
+
 watch: ## Watch for changes and check (requires cargo-watch)
 	@cargo watch -x check
 
@@ -60,9 +81,13 @@ test-watch: ## Watch for changes and run tests (TDD mode)
 bench: ## Run benchmarks
 	@cargo bench --workspace
 
+{% unless project_kind == "server" -%}
 bench-cli: build ## Benchmark CLI binary with hyperfine
 	@which hyperfine >/dev/null 2>&1 || { echo "Install hyperfine first"; exit 1; }
 	@hyperfine --warmup 3 'cargo run -- --help'
+
+.PHONY: bench-cli
+{% endunless -%}
 
 coverage: ## Generate test coverage report
 	@cargo llvm-cov --html --open
@@ -89,6 +114,6 @@ release: ## Tag and publish a release
 	@git push origin master
 	@cargo release push --execute
 
-.PHONY: help build check run test test-watch fmt clippy lint audit install-tools install \
-        completions watch bench bench-cli coverage docs release-dry-run \
+.PHONY: help build check run test test-watch fmt clippy lint audit ci install-tools install \
+        watch bench coverage docs release-dry-run \
         update-submodule check-agent-sync release

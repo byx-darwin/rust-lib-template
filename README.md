@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/byx-darwin/rust-lib-template/actions/workflows/build.yml/badge.svg)](https://github.com/byx-darwin/rust-lib-template/actions/workflows/build.yml)
 
-一个现代化的 Rust CLI 项目模板，包含完整的开发工具链和最佳实践。
+Rust 项目模板，支持生成 CLI、HTTP 服务端或两者，并提供统一的构建和测试流程。
 
 ## 快速开始
 
@@ -12,12 +12,12 @@
 cargo generate --git https://github.com/byx-darwin/rust-lib-template
 ```
 
-按提示输入项目名称（如 `gitflow-cli`）、作者信息和项目描述。
+按提示输入项目名称、作者信息和项目描述，再选择 `cli`、`server` 或 `both`。默认值是 `cli`。非交互生成时可用 `--define project_kind=server` 或 `--define project_kind=both` 指定模式。
 
 ### 2. 进入项目目录
 
 ```bash
-cd gitflow-cli
+cd {{ project-name }}
 ```
 
 ### 3. 安装开发工具
@@ -43,6 +43,8 @@ make lint
 
 ### 5. 运行项目
 
+生成 CLI 时，可以运行以下命令：
+
 ```bash
 # 查看帮助
 cargo run -- --help
@@ -51,15 +53,18 @@ cargo run -- --help
 cargo run -- run
 
 # 生成 shell 自动补全脚本
-cargo run -- completions bash > ~/.bash_completion.d/gitflow-cli
+cargo run -- completions bash > ~/.bash_completion.d/{{ project-name }}
 ```
+
+生成服务器时，运行 `make run-server`。服务默认监听 `127.0.0.1:8080`，可以用 `SERVER_ADDR` 修改监听地址，用 `RUST_LOG` 设置日志级别。运行 `curl --fail http://127.0.0.1:8080/health` 可检查服务，成功时返回 `ok`。
 
 ## 项目结构
 
 ```
 .
 ├── apps/
-│   └── cli/          # CLI 应用入口
+│   ├── cli/          # CLI 应用入口，按生成模式包含
+│   └── server/       # HTTP 服务端，按生成模式包含
 ├── crates/
 │   └── core/         # 核心业务逻辑库
 ├── docs/             # 项目文档
@@ -74,11 +79,14 @@ cargo run -- completions bash > ~/.bash_completion.d/gitflow-cli
 # 监听文件变化自动测试
 make test-watch
 
-# 运行完整检查（构建 + 测试 + lint）
+# 检查工作区所有目标和特性
 make check
 
+# 运行格式检查、Clippy、测试和依赖审计
+make ci
+
 # 生成 API 文档
-make doc
+make docs
 ```
 
 ## 配置

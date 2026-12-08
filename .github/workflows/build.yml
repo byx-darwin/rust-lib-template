@@ -105,6 +105,32 @@ jobs:
         working-directory: ${{ steps.project.outputs.directory }}
         run: cargo test --locked --workspace --all-features
 
+      - name: Verify server and combined templates
+        if: runner.os == 'Linux' && hashFiles('cargo-generate.toml') != ''
+        shell: bash
+        run: |
+          source_dir=$(mktemp -d)
+          git archive HEAD | tar -xf - -C "$source_dir"
+          for kind in server both; do
+            name="template-$kind-ci"
+            cargo +stable generate --path "$source_dir" --destination "$RUNNER_TEMP" --name "$name" --vcs none --no-workspace --silent --define 'description=Generated template CI project' --define "project_kind=$kind"
+            (
+              cd "$RUNNER_TEMP/$name"
+              test -f apps/server/Cargo.toml
+              if [[ "$kind" == server ]]; then
+                test ! -e apps/cli
+              else
+                test -f apps/cli/Cargo.toml
+              fi
+              cargo +nightly fmt --all -- --check
+              cargo build --locked --workspace --all-features
+              cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+              cargo test --locked --workspace --all-features
+              cargo deny check
+              cargo audit
+            )
+          done
+
   # ── MSRV check ─────────────────────────────────────────────
   msrv:
     runs-on: ubuntu-latest
@@ -222,12 +248,12 @@ jobs:
       - name: Build release binary
         if: "!matrix.cross"
         working-directory: ${{ steps.project.outputs.directory }}
-        run: cargo build --locked --release --target ${{ matrix.target }}
+        run: cargo build --locked --workspace --release --target ${{ matrix.target }}
 
       - name: Build release binary (cross)
         if: matrix.cross
         working-directory: ${{ steps.project.outputs.directory }}
-        run: cross build --locked --release --target ${{ matrix.target }}
+        run: cross build --locked --workspace --release --target ${{ matrix.target }}
 
       - name: Package artifact
         id: package
@@ -238,18 +264,24 @@ jobs:
           EXE_EXT: ${{ matrix.ext }}
           ARCHIVE_FORMAT: ${{ matrix.archive }}
         run: |
-          BIN_NAME=$(cargo metadata --locked --no-deps --format-version 1 | jq -ej '
+          BINARY_TARGETS=$(cargo metadata --locked --no-deps --format-version 1 | jq -ej '
             [.packages[].targets[] | select(.kind == ["bin"]) | .name]
-            | if length == 1 then .[0] else error("Expected exactly one CLI binary target") end
+            | sort
+            | if length > 0 then join(" ") else error("Expected at least one binary target") end
           ')
+          read -r -a BIN_NAMES <<< "$BINARY_TARGETS"
+          BIN_FILES=()
+          for name in "${BIN_NAMES[@]}"; do
+            BIN_FILES+=("$name$EXE_EXT")
+          done
           RELEASE_DIR="target/$TARGET/release"
-          ARCHIVE_NAME="$BIN_NAME-${GITHUB_REF_NAME#v}-$TARGET.$ARCHIVE_FORMAT"
+          ARCHIVE_NAME="${BIN_NAMES[0]}-${GITHUB_REF_NAME#v}-$TARGET.$ARCHIVE_FORMAT"
           cd "$RELEASE_DIR"
 
           if [[ "$ARCHIVE_FORMAT" == tar.gz ]]; then
-            tar czf "$ARCHIVE_NAME" "$BIN_NAME$EXE_EXT"
+            tar czf "$ARCHIVE_NAME" "${BIN_FILES[@]}"
           else
-            7z a -tzip "$ARCHIVE_NAME" "$BIN_NAME$EXE_EXT"
+            7z a -tzip "$ARCHIVE_NAME" "${BIN_FILES[@]}"
           fi
 
           sha256sum -- "$ARCHIVE_NAME" > "$ARCHIVE_NAME.sha256"

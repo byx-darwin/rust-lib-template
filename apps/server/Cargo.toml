@@ -1,0 +1,26 @@
+[package]
+name = "{{ project-name }}-server"
+description = "HTTP server for {{ project-name }}"
+categories = ["web-programming::http-server"]
+keywords = ["http", "server"]
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+
+[dependencies]
+{{ project-name }}-core.workspace = true
+anyhow.workspace = true
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "tracing"] }
+tokio = { workspace = true, features = ["net"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
+
+[lints]
+workspace = true

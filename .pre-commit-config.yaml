@@ -27,7 +27,7 @@ repos:
       - id: cargo-check
         name: cargo check
         description: Check the package for errors.
-        entry: bash -c 'cargo check --all'
+        entry: bash -c 'cargo check --workspace --all-targets --all-features'
         language: system
         files: \.rs$
         pass_filenames: false
@@ -49,7 +49,7 @@ repos:
       - id: cargo-clippy
         name: cargo clippy
         description: Lint rust sources
-        entry: bash -c 'cargo clippy --all-targets --all-features --tests --benches -- -D warnings'
+        entry: bash -c 'cargo clippy --workspace --all-targets --all-features -- -D warnings'
         language: system
         files: \.rs$
         pass_filenames: false
@@ -57,7 +57,7 @@ repos:
       - id: cargo-test
         name: cargo test
         description: unit test for the project
-        entry: bash -c 'cargo nextest run --all-features -- --include-ignored'
+        entry: bash -c 'cargo nextest run --workspace --all-features --run-ignored all'
         language: system
         files: \.rs$
         pass_filenames: false

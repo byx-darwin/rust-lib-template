@@ -8,6 +8,15 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+/// Crate version, taken from `Cargo.toml` at compile time.
+///
+/// # Examples
+///
+/// ```
+/// assert!(!{{ project-name | replace: "-", "_" }}_core::VERSION.is_empty());
+/// ```
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Application error type.
 ///
 /// Library functions return this error type. Use `thiserror` for
@@ -315,6 +324,11 @@ impl AsRef<Path> for SafePath {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_should_expose_package_version() {
+        assert_eq!(super::VERSION, env!("CARGO_PKG_VERSION"));
+    }
 
     #[cfg(windows)]
     const ABSOLUTE_PATH_PREFIX: &str = "C:/";
