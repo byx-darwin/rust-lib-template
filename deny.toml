@@ -70,7 +70,10 @@ feature-depth = 1
 # A list of advisory IDs to ignore. Note that ignored advisories will still
 # output a note when they are encountered.
 ignore = [
-  # "RUSTSEC-2024-0436",
+  {%- if project_kind != "cli" %}
+  { id = "RUSTSEC-2026-0543", reason = "Volo-HTTP uses chrono in request timing. This advisory reports maintenance status." },
+  { id = "RUSTSEC-2024-0436", reason = "Volo and metainfo use paste at compile time. This advisory reports maintenance status." },
+{%- endif %}
   #"RUSTSEC-0000-0000",
   #{ id = "RUSTSEC-0000-0000", reason = "you can specify a reason the advisory is ignored" },
   #"a-crate-that-is-yanked@0.1.1", # you can also ignore yanked crate versions if you wish
@@ -112,6 +115,9 @@ confidence-threshold = 0.6
 # Allow 1 or more licenses on a per-crate basis, so that particular licenses
 # aren't accepted for every possible crate as with the normal allow list
 exceptions = [
+{%- if project_kind != "cli" %}
+  { crate = "winx@=0.36.5", allow = ["Apache-2.0 WITH LLVM-exception"] },
+{%- endif %}
   # Each entry is the crate and version constraint, and its specific allow
   # list
   #{ allow = ["Zlib"], crate = "adler32" },

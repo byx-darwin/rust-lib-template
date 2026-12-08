@@ -18,11 +18,6 @@ exclude = [
     "docs/search.md",
     "docs/codegraph-usage.md",
     "scripts/*",
-    # Runtime artifacts
-    ".env*",
-    "*.pem",
-    "*.key",
-    "secrets/",
 ]
 
 [placeholders]
@@ -30,7 +25,17 @@ description = { prompt = "Short description", type = "string", default = "A Rust
 project_kind = { prompt = "Project type (cli, server, or both)", type = "string", choices = ["cli", "server", "both"], default = "cli" }
 
 [conditional.'project_kind == "cli"']
-ignore = ["apps/server"]
+ignore = ["apps/server", "database"]
 
 [conditional.'project_kind == "server"']
 ignore = ["apps/cli"]
+
+[conditional.'project_kind != "cli"']
+ignore = ["Cargo.lock"]
+
+[conditional.'project_kind != "cli"'.placeholders]
+laravel_session = { prompt = "Laravel web session", type = "string", choices = ["off", "memory", "redis"], default = "off" }
+laravel_database = { prompt = "Laravel database", type = "string", choices = ["none", "sqlite", "postgres", "mysql"], default = "none" }
+laravel_redis = { prompt = "Use Redis for Laravel cache?", type = "bool", default = false }
+laravel_queue = { prompt = "Laravel queue driver", type = "string", choices = ["sync", "redis"], default = "sync" }
+laravel_views = { prompt = "Enable Laravel MiniJinja views?", type = "bool", default = false }

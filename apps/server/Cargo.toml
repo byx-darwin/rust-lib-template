@@ -1,6 +1,6 @@
 [package]
 name = "{{ project-name }}-server"
-description = "HTTP server for {{ project-name }}"
+description = "Laravel + Volo-HTTP server for {{ project-name }}"
 categories = ["web-programming::http-server"]
 keywords = ["http", "server"]
 version.workspace = true
@@ -10,17 +10,38 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme.workspace = true
+{%- if laravel_database == "none" %}
+build = false
+{%- endif %}
 
 [dependencies]
 {{ project-name }}-core.workspace = true
 anyhow.workspace = true
-axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "tracing"] }
+clap.workspace = true
+axum = { version = "0.8.9", default-features = false, features = ["tokio"] }
+http-body = "1"
+motore = "0.4.1"
 tokio = { workspace = true, features = ["net"] }
-tracing.workspace = true
-tracing-subscriber.workspace = true
-
-[dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }
+tracing-subscriber.workspace = true
+volo = "0.12.5"
+volo-http = { version = "=0.5.7", default-features = false, features = ["http1", "server"] }
+
+[dependencies.laravel]
+package = "laravel-rust"
+version = "=0.2.0"
+default-features = false
+features = [
+{%- if laravel_database != "none" %}
+    "database-{{ laravel_database }}",
+{%- endif %}
+{%- if laravel_redis or laravel_session == "redis" or laravel_queue == "redis" %}
+    "redis",
+{%- endif %}
+{%- if laravel_views %}
+    "minijinja",
+{%- endif %}
+]
 
 [lints]
 workspace = true

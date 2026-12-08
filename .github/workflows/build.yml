@@ -43,10 +43,13 @@ jobs:
         run: |
           if [[ -f cargo-generate.toml ]]; then
             cargo +stable generate --path . --name template-ci --vcs none --no-workspace --silent --define 'description=Generated template CI project'
-            echo 'directory=template-ci' >> "$GITHUB_OUTPUT"
+            project_dir=template-ci
           else
-            echo 'directory=.' >> "$GITHUB_OUTPUT"
+            project_dir=.
           fi
+          cd "$project_dir"
+          test -f Cargo.lock || cargo generate-lockfile
+          echo "directory=$project_dir" >> "$GITHUB_OUTPUT"
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
@@ -113,7 +116,11 @@ jobs:
           git archive HEAD | tar -xf - -C "$source_dir"
           for kind in server both; do
             name="template-$kind-ci"
-            cargo +stable generate --path "$source_dir" --destination "$RUNNER_TEMP" --name "$name" --vcs none --no-workspace --silent --define 'description=Generated template CI project' --define "project_kind=$kind"
+            options=()
+            if [[ "$kind" == both ]]; then
+              options=(--define laravel_session=memory --define laravel_database=sqlite --define laravel_views=true)
+            fi
+            cargo +stable generate --path "$source_dir" --destination "$RUNNER_TEMP" --name "$name" --vcs none --no-workspace --silent --define 'description=Generated template CI project' --define "project_kind=$kind" "${options[@]}"
             (
               cd "$RUNNER_TEMP/$name"
               test -f apps/server/Cargo.toml
@@ -122,10 +129,16 @@ jobs:
               else
                 test -f apps/cli/Cargo.toml
               fi
+              cargo generate-lockfile
+              MSRV=$(sed -nE 's/^rust-version[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*$/\1/p' Cargo.toml)
+              test -n "$MSRV"
+              rustup toolchain install "$MSRV" --profile minimal --no-self-update
+              cargo "+$MSRV" check --locked --workspace --all-features
               cargo +nightly fmt --all -- --check
               cargo build --locked --workspace --all-features
               cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
               cargo test --locked --workspace --all-features
+              python3 apps/server/tests/smoke.py "target/debug/$name-server"
               cargo deny check
               cargo audit
             )
@@ -151,10 +164,13 @@ jobs:
         run: |
           if [[ -f cargo-generate.toml ]]; then
             cargo +stable generate --path . --name template-ci --vcs none --no-workspace --silent --define 'description=Generated template CI project'
-            echo 'directory=template-ci' >> "$GITHUB_OUTPUT"
+            project_dir=template-ci
           else
-            echo 'directory=.' >> "$GITHUB_OUTPUT"
+            project_dir=.
           fi
+          cd "$project_dir"
+          test -f Cargo.lock || cargo generate-lockfile
+          echo "directory=$project_dir" >> "$GITHUB_OUTPUT"
 
       - name: Parse MSRV from Cargo.toml
         id: msrv
@@ -231,10 +247,13 @@ jobs:
         run: |
           if [[ -f cargo-generate.toml ]]; then
             cargo +stable generate --path . --name rust-lib-template --vcs none --no-workspace --silent --define 'description=Rust CLI template release'
-            echo 'directory=rust-lib-template' >> "$GITHUB_OUTPUT"
+            project_dir=rust-lib-template
           else
-            echo 'directory=.' >> "$GITHUB_OUTPUT"
+            project_dir=.
           fi
+          cd "$project_dir"
+          test -f Cargo.lock || cargo generate-lockfile
+          echo "directory=$project_dir" >> "$GITHUB_OUTPUT"
 
       - name: Install cross-compilation toolchain
         if: matrix.cross

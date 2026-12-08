@@ -1,4 +1,5 @@
 /target/
+/database.sqlite*
 .vscode/
 
 # Ruflo / Claude-flow runtime state

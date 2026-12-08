@@ -1,0 +1,135 @@
+"""Run real loopback HTTP checks against a generated server binary."""
+
+import base64
+import http.client
+from http.cookies import SimpleCookie
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+BINARY = Path(sys.argv.pop(1)).resolve()
+HAS_SESSION = "{{ laravel_session }}" != "off"
+HAS_VIEWS = "{{ laravel_views }}" == "true"
+
+
+class ServerSmokeTest(unittest.TestCase):
+    def start_server(self, *arguments, address="127.0.0.1:0"):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        log = Path(self.directory.name) / "server.log"
+        environment = {
+            **os.environ, "APP_ENV": "production", "SERVER_ADDR": address
+        }
+        environment.pop("APP_URL", None)
+        if HAS_SESSION:
+            key = base64.b64encode(os.urandom(32)).decode("ascii")
+            environment["APP_KEY"] = f"base64:{key}"
+            environment["SESSION_SECURE_COOKIE"] = "false"
+            environment["SESSION_COOKIE"] = "smoke_session"
+
+        with log.open("wb") as output:
+            self.server = subprocess.Popen(
+                [BINARY, *arguments],
+                cwd=self.directory.name,
+                env=environment,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+        self.addCleanup(self.stop_server)
+
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if self.server.poll() is not None:
+                self.fail(f"server exited before listening ({self.server.returncode})\n{log.read_text()}")
+            for line in log.read_text().splitlines():
+                if line.startswith("Listening on "):
+                    host, port = line.removeprefix("Listening on ").rsplit(":", 1)
+                    self.address = ("127.0.0.1" if host == "0.0.0.0" else host, int(port))
+                    return
+            time.sleep(0.05)
+        self.fail(f"server did not announce a listener\n{log.read_text()}")
+
+    def stop_server(self):
+        if self.server.poll() is None:
+            self.server.terminate()
+            try:
+                self.server.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                self.server.kill()
+                self.server.wait()
+
+    def request(self, route, headers=None, expected_status=200):
+        connection = http.client.HTTPConnection(*self.address, timeout=8)
+        self.addCleanup(connection.close)
+        connection.request("GET", route, headers=headers or {})
+        response = connection.getresponse()
+        if response.status != expected_status:
+            self.fail(f"HTTP {response.status} for {route}: {response.read(512)!r}")
+        return response
+
+    def test_health_and_selected_view(self):
+        self.start_server()
+        self.assertEqual(self.request("/health").read(), b"ok")
+        self.assertTrue(self.request("/api/version").read())
+        self.request("/health", {"Host": "unconfigured.invalid"}, expected_status=400).read()
+        if HAS_VIEWS:
+            self.assertIn(b"Laravel view served through Volo-HTTP", self.request("/preview").read())
+        else:
+            self.request("/preview", expected_status=404).read()
+
+    def test_laravel_session_on_a_new_connection(self):
+        self.start_server("serve")
+        if not HAS_SESSION:
+            self.request("/session", expected_status=404).read()
+            return
+
+        first = self.request("/session")
+        self.assertEqual(first.read(), b"visits=1")
+        cookies = SimpleCookie()
+        for name, value in first.getheaders():
+            if name.lower() == "set-cookie":
+                cookies.load(value)
+        self.assertIn("smoke_session", cookies)
+        session = cookies["smoke_session"].value
+
+        second = self.request("/session", {"Cookie": f"smoke_session={session}"})
+        self.assertEqual(second.read(), b"visits=2")
+        self.assertEqual(self.request("/session").read(), b"visits=1")
+
+    def test_implicit_serve_with_wildcard_listener(self):
+        self.start_server("--port", "0", address="0.0.0.0:8080")
+        self.assertEqual(self.request("/health").read(), b"ok")
+
+    def test_serve_help_describes_volo(self):
+        result = subprocess.run(
+            [BINARY, "serve", "--help"],
+            capture_output=True,
+            timeout=8,
+            check=True,
+        )
+        self.assertIn(b"Volo-HTTP", result.stdout)
+        self.assertIn(b"--port", result.stdout)
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix SIGTERM")
+    def test_stream_arrives_incrementally_and_drains_on_sigterm(self):
+        self.start_server("-v", "serve", "--port", "0")
+        start = time.monotonic()
+        response = self.request("/stream", {"Connection": "close"})
+        self.assertEqual(response.readline(), b"first\n")
+        self.assertLess(time.monotonic() - start, 2.5, "first chunk was buffered")
+
+        self.server.send_signal(signal.SIGTERM)
+        self.assertEqual(response.read(), b"last\n")
+        self.assertEqual(self.server.wait(timeout=8), 0)
+        with self.assertRaises(ConnectionRefusedError):
+            self.request("/stream")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

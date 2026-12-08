@@ -1,0 +1,10 @@
+# Local worktrees, build outputs and credentials are never copied into generated projects.
+.worktree/
+.worktrees/
+target/
+/database.sqlite*
+.env*
+!.env.example
+*.pem
+*.key
+secrets/
