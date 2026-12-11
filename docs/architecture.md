@@ -134,6 +134,25 @@ Register method, path and middleware group in `routes/`. Implement HTTP input ex
 Add `http/middleware/` for request middleware and register it through Laravel. Add `config/`, `models/`, `jobs/` or `console/` as the corresponding code is introduced. For business modules shared by HTTP and jobs, keep the operation in a service or a feature module and call it from the handler. Declare new modules in their parent module file. This template uses the Laravel 0.2.0 layout inside the server binary crate. [Laravel Rust directory structure](https://github.com/laravel/rust-framework/blob/v0.2.0/docs/structure.md)
 
 When you add a route that should be identifiable in exported telemetry, add its static route template to the reviewed list in `apps/server/src/logging/mod.rs`.
+{%- if server_protobuf %}
+
+### Protobuf over HTTP
+
+`POST /pb/payload-length` accepts one `application/x-protobuf` message defined in `apps/server/proto/payload_length.proto`. Its JSON counterpart at `POST /api/payload-length` accepts `{"data":[97,98,99]}`. Both call the same payload-length operation. Define your own message types, routes, authentication, and error details when adding a real endpoint.
+
+Laravel's `LimitBody` defaults to 2 MiB per request. Set `PB_MAX_REQUEST_BYTES` to a positive byte count to override the sample PB route. Set `LimitBody` on each additional route when it needs a different limit. The sample checks the media type before reading the body and returns PB `google.rpc.Status` for unsupported media (`415`), invalid protobuf (`400`), and bodies above the route limit (`413`). The reusable codecs and status encoder live in `crates/server-support`.
+{%- endif %}
+{%- if server_rate_limit %}
+
+### Two-layer rate limiting
+
+Implement the `CounterStore` interface in `crates/server-support` using your application storage. Its single operation must read, evaluate, and update the endpoint and optional personal bucket atomically. Pass a stable, namespaced endpoint key and an optional personal key derived after authenticating the caller. Use the same endpoint key for JSON and PB aliases. The application controls rule lookup and the shared clock that defines fixed windows.
+
+In the server, call `RateLimiter::require` when configuring protected routes and provide the adapter. Call `check` with both buckets before executing the business operation. Return a rejected decision as `429` with the appropriate `Retry-After`, or `503` if the adapter is unavailable. The adapter used in the generated tests is compiled only for testing.
+{%- if server_protobuf %}
+Use `Rejected::into_protobuf_response` on PB routes to encode the same HTTP status and retry delay.
+{%- endif %}
+{%- endif %}
 
 ### Databases, migrations and queues
 

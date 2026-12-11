@@ -30,6 +30,7 @@ project_kind = { prompt = "Project type (cli, server, or both)", type = "string"
 [conditional.'project_kind == "cli"']
 ignore = [
     "apps/server",
+    "crates/server-support",
     "Cross.toml",
     "database",
     ".agents/skills/auth-and-authorization",
@@ -63,6 +64,20 @@ laravel_redis = { prompt = "Use Redis for Laravel cache?", type = "bool", defaul
 laravel_queue = { prompt = "Laravel queue driver", type = "string", choices = ["sync", "redis"], default = "sync" }
 laravel_views = { prompt = "Enable Laravel MiniJinja views?", type = "bool", default = false }
 traceway = { prompt = "Enable Traceway logs, tracing and metrics (OTLP/HTTP)?", type = "bool", default = false }
+server_protobuf = { prompt = "Enable Protobuf over HTTP?", type = "bool", default = false }
+server_rate_limit = { prompt = "Enable two-layer rate limiting interfaces?", type = "bool", default = false }
+
+[conditional.'server_protobuf == false && server_rate_limit == false']
+ignore = ["crates/server-support"]
+
+[conditional.'server_protobuf == false']
+ignore = ["crates/server-support/src/protobuf.rs", "apps/server/src/http/handlers/protobuf.rs", "apps/server/proto"]
+
+[conditional.'server_rate_limit == false']
+ignore = ["crates/server-support/src/rate_limit.rs", "apps/server/src/rate_limit.rs"]
+
+[conditional.'server_protobuf == false || server_rate_limit == false']
+ignore = ["apps/server/src/protocol_tests.rs"]
 
 [conditional.'traceway == false']
 ignore = ["apps/server/src/traceway.rs", "apps/server/src/traceway", "apps/server/tests/traceway.py"]

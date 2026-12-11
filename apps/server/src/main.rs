@@ -11,6 +11,13 @@ mod deployment;
 mod http;
 mod logging;
 pub mod order_logging;
+{%- if server_protobuf and server_rate_limit %}
+#[cfg(test)]
+mod protocol_tests;
+{%- endif %}
+{%- if server_rate_limit %}
+pub mod rate_limit;
+{%- endif %}
 mod routes;
 mod serve;
 {%- if traceway %}

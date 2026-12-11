@@ -143,9 +143,9 @@ jobs:
           git archive HEAD | tar -xf - -C "$source_dir"
           for kind in server both; do
             name="template-$kind-ci"
-            options=()
+            options=(--define server_protobuf=true)
             if [[ "$kind" == both ]]; then
-              options=(--define laravel_session=memory --define laravel_database=sqlite --define laravel_views=true --define traceway=true)
+              options+=(--define server_rate_limit=true --define laravel_session=memory --define laravel_database=sqlite --define laravel_views=true --define traceway=true)
             fi
             cargo +stable generate --path "$source_dir" --destination "$RUNNER_TEMP" --name "$name" --vcs none --no-workspace --silent --define 'description=Generated template CI project' --define "project_kind=$kind" "${options[@]}"
             "$skills_python" scripts/check-generated-skills.py "$kind" "$RUNNER_TEMP/$name"

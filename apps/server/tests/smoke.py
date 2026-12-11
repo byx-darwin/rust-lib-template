@@ -17,6 +17,21 @@ import unittest
 BINARY = Path(sys.argv.pop(1)).resolve()
 HAS_SESSION = "{{ laravel_session }}" != "off"
 HAS_VIEWS = "{{ laravel_views }}" == "true"
+{%- if server_protobuf %}
+
+
+def pb_varint(value):
+    encoded = bytearray()
+    while value >= 128:
+        encoded.append((value & 127) | 128)
+        value >>= 7
+    encoded.append(value)
+    return bytes(encoded)
+
+
+def pb_payload(size):
+    return b"\x0a" + pb_varint(size) + b"x" * size
+{%- endif %}
 
 
 class ServerSmokeTest(unittest.TestCase):
@@ -68,14 +83,88 @@ class ServerSmokeTest(unittest.TestCase):
                 self.server.kill()
                 self.server.wait()
 
-    def request(self, route, headers=None, expected_status=200):
+    def request(self, route, headers=None, expected_status=200, *, method="GET", body=None, encode_chunked=False):
         connection = http.client.HTTPConnection(*self.address, timeout=8)
         self.addCleanup(connection.close)
-        connection.request("GET", route, headers=headers or {})
+        connection.request(method, route, body=body, headers=headers or {}, encode_chunked=encode_chunked)
         response = connection.getresponse()
         if response.status != expected_status:
             self.fail(f"HTTP {response.status} for {route}: {response.read(512)!r}")
         return response
+{%- if server_protobuf %}
+
+    def test_should_use_one_operation_for_json_and_protobuf(self):
+        self.start_server()
+        response = self.request(
+            "/api/payload-length", {"Content-Type": "application/json"},
+            method="POST", body=b'{"data":[97,98,99]}',
+        )
+        self.assertEqual(json.loads(response.read()), {"length": 3})
+
+        response = self.request(
+            "/pb/payload-length", {"Content-Type": "application/x-protobuf"},
+            method="POST", body=b"\x0a\x03abc",
+        )
+        self.assertEqual(response.getheader("Content-Type"), "application/x-protobuf")
+        self.assertEqual(response.read(), b"\x08\x03")
+
+    def test_should_return_protobuf_errors_for_wrong_media_and_bad_messages(self):
+        self.start_server()
+        for content_type, payload, status, message in (
+            ("application/json", b"{", 415, b"expected application/x-protobuf"),
+            ("application/x-protobuf", b"\x0a\x02x", 400, b"invalid protobuf body"),
+        ):
+            with self.subTest(content_type=content_type):
+                response = self.request(
+                    "/pb/payload-length", {"Content-Type": content_type}, status,
+                    method="POST", body=payload,
+                )
+                self.assertEqual(response.getheader("Content-Type"), "application/x-protobuf")
+                self.assertEqual(response.read(), b"\x08\x03\x12" + bytes([len(message)]) + message)
+
+    def test_should_apply_the_inclusive_protobuf_body_limit(self):
+        self.start_server()
+        headers = {"Content-Type": "application/x-protobuf"}
+        maximum = 2 * 1024 * 1024
+        data_size = maximum - 4  # One tag byte and three length bytes.
+        exact = pb_payload(data_size)
+        self.assertEqual(len(exact), maximum)
+        response = self.request("/pb/payload-length", headers, method="POST", body=exact)
+        self.assertEqual(response.read(), b"\x08" + pb_varint(data_size))
+
+        too_large = pb_payload(data_size + 1)
+        for chunked in (False, True):
+            with self.subTest(chunked=chunked):
+                # For a known oversized length the server can reject the headers and close
+                # before the client finishes writing the body.
+                request_headers = headers if chunked else {**headers, "Content-Length": str(len(too_large))}
+                body = iter((too_large[:65536], too_large[65536:])) if chunked else None
+                response = self.request(
+                    "/pb/payload-length", request_headers, 413, method="POST", body=body, encode_chunked=chunked,
+                )
+                self.assertEqual(response.getheader("Content-Type"), "application/x-protobuf")
+                self.assertTrue(response.read().startswith(b"\x08\x08"))
+
+    def test_should_use_the_configured_limit_for_the_protobuf_route(self):
+        self.start_server(PB_MAX_REQUEST_BYTES="16")
+        headers = {"Content-Type": "application/x-protobuf; version=1"}
+        response = self.request("/pb/payload-length", headers, method="POST", body=pb_payload(14))
+        self.assertEqual(response.read(), b"\x08\x0e")
+        self.assertEqual(
+            self.request("/pb/payload-length", headers, method="POST", body=b"").read(), b"",
+        )
+        self.request("/pb/payload-length", headers, 413, method="POST", body=pb_payload(15)).read()
+        self.request(
+            "/api/payload-length", {"Content-Type": "application/json"}, method="POST",
+            body=b'{"data":[1,2,3,4,5,6,7,8]}',
+        ).read()
+{%- else %}
+
+    def test_should_exclude_protobuf_routes_when_disabled(self):
+        self.start_server()
+        self.request("/pb/payload-length", expected_status=404, method="POST").read()
+        self.request("/api/payload-length", expected_status=404, method="POST").read()
+{%- endif %}
 
     def test_json_access_log_goes_to_stderr(self):
         self.start_server(app_env="local", LOG_FORMAT="json", LOG_CHANNEL="stderr", RUST_LOG="info")

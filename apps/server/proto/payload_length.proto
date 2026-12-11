@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package example.v1;
+
+// Sent to POST /pb/payload-length using application/x-protobuf.
+message Payload {
+  bytes data = 1;
+}
+
+message PayloadLength {
+  uint64 length = 1;
+}

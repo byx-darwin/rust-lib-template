@@ -16,6 +16,16 @@ build = false
 
 [dependencies]
 {{ project-name }}-core.workspace = true
+{%- if server_protobuf or server_rate_limit %}
+server-support = { package = "{{ project-name }}-server-support", version = "0.1.0", path = "../../crates/server-support" }
+{%- endif %}
+{%- if server_protobuf %}
+prost.workspace = true
+serde.workspace = true
+{%- endif %}
+{%- if server_rate_limit %}
+thiserror.workspace = true
+{%- endif %}
 anyhow.workspace = true
 clap.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["tokio"] }
