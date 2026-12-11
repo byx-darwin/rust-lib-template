@@ -15,7 +15,7 @@ pub(super) fn register(routing: &mut Routing{%- if server_protobuf %}, protobuf_
     routing.routes(move |routes| {
         use crate::http::handlers::protobuf;
 
-        let route = routes.post(protobuf::PATH, protobuf::binary);
+        let route = routes.post("/pb/payload-length", protobuf::binary);
         if let Some(limit) = protobuf_limit {
             route.middleware(laravel::http::middleware::LimitBody::bytes(limit.get()));
         }
@@ -25,3 +25,9 @@ pub(super) fn register(routing: &mut Routing{%- if server_protobuf %}, protobuf_
     routing.web(web::register);
 {%- endif %}
 }
+{%- if server_protobuf %}
+
+pub(super) fn is_protobuf_route(request: &laravel::http::Request) -> bool {
+    request.current_route().is_some() && request.resembles("pb/*")
+}
+{%- endif %}

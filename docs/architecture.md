@@ -140,7 +140,7 @@ When you add a route that should be identifiable in exported telemetry, add its 
 
 `POST /pb/payload-length` accepts one `application/x-protobuf` message defined in `apps/server/proto/payload_length.proto`. Its JSON counterpart at `POST /api/payload-length` accepts `{"data":[97,98,99]}`. Both call the same payload-length operation. Define your own message types, routes, authentication, and error details when adding a real endpoint.
 
-Laravel's `LimitBody` defaults to 2 MiB per request. Set `PB_MAX_REQUEST_BYTES` to a positive byte count to override the sample PB route. Set `LimitBody` on each additional route when it needs a different limit. The sample checks the media type before reading the body and returns PB `google.rpc.Status` for unsupported media (`415`), invalid protobuf (`400`), and bodies above the route limit (`413`). The reusable codecs and status encoder live in `crates/server-support`.
+Laravel's `LimitBody` defaults to 2 MiB per request. Set `PB_MAX_REQUEST_BYTES` to a positive byte count to override the sample route. Register additional PB routes under `/pb/` and set `LimitBody` on routes that need a different limit. For another URL namespace, update the Protobuf route predicate before registering it. The predicate selects which routes return PB `google.rpc.Status` when Laravel rejects a body with `413` before handler execution. The handler checks the media type before reading the body and returns PB errors for unsupported media (`415`) and invalid protobuf (`400`). The reusable codecs and status encoder live in `crates/server-support`.
 {%- endif %}
 {%- if server_rate_limit %}
 

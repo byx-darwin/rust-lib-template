@@ -102,7 +102,13 @@ pub(crate) fn configure(env: Env) -> Result<ApplicationBuilder> {
 {%- endif %}
 {%- if server_protobuf %}
         .with_errors(|errors, _| {
-            errors.respond(crate::http::handlers::protobuf::body_limit_error);
+            errors.respond(|response, _, request| {
+                if routes::is_protobuf_route(request) {
+                    crate::http::handlers::protobuf::body_limit_error(response)
+                } else {
+                    response
+                }
+            });
         })
         .with_routing(move |routing, _| routes::register(routing, protobuf_limit))
 {%- else %}

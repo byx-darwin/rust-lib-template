@@ -88,9 +88,21 @@ impl<'a> Quotas<'a> {
     /// Pass a personal bucket only when the application has verified the identity and found a
     /// personal rule. The personal key is the same across that account's endpoints and sessions.
     /// The two bucket keys must address distinct counters in the selected store.
-    #[must_use]
-    pub const fn new(endpoint: Bucket<'a>, personal: Option<Bucket<'a>>) -> Self {
-        Self { endpoint, personal }
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidQuotaKeys`] when a key is empty or both buckets use the same key.
+    pub fn new(
+        endpoint: Bucket<'a>,
+        personal: Option<Bucket<'a>>,
+    ) -> Result<Self, InvalidQuotaKeys> {
+        if endpoint.key().is_empty()
+            || personal
+                .is_some_and(|bucket| bucket.key().is_empty() || bucket.key() == endpoint.key())
+        {
+            return Err(InvalidQuotaKeys);
+        }
+        Ok(Self { endpoint, personal })
     }
 
     /// Quota shared by every request to the endpoint.
@@ -105,6 +117,18 @@ impl<'a> Quotas<'a> {
         self.personal
     }
 }
+
+/// At least one required counter key is empty or the two counter keys are identical.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidQuotaKeys;
+
+impl Display for InvalidQuotaKeys {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str("quota counter keys must be nonempty and distinct")
+    }
+}
+
+impl Error for InvalidQuotaKeys {}
 
 /// The layer that rejected a request and its remaining wait in whole seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,7 +218,36 @@ pub trait CounterStore: Send + Sync {
 mod tests {
     use std::num::NonZeroU64;
 
-    use super::{Decision, LimitExceeded};
+    use super::{Bucket, Decision, InvalidQuotaKeys, LimitExceeded, Quota, Quotas};
+
+    #[test]
+    fn test_should_reject_empty_or_shared_bucket_keys() {
+        let rule = Quota::new(2, NonZeroU64::MIN);
+        let endpoint = Bucket::new("endpoint:widgets", rule);
+        let empty = Bucket::new("", rule);
+
+        for (first, second) in [
+            (empty, None),
+            (endpoint, Some(empty)),
+            (endpoint, Some(endpoint)),
+        ] {
+            assert_eq!(Quotas::new(first, second), Err(InvalidQuotaKeys));
+        }
+    }
+
+    #[test]
+    fn test_should_keep_distinct_bucket_keys() -> Result<(), InvalidQuotaKeys> {
+        let rule = Quota::new(2, NonZeroU64::MIN);
+        let endpoint = Bucket::new("endpoint:widgets", rule);
+        let personal = Bucket::new("person:alice", rule);
+
+        let quotas = Quotas::new(endpoint, Some(personal))?;
+
+        assert_eq!(quotas.endpoint(), endpoint);
+        assert_eq!(quotas.personal(), Some(personal));
+        assert_eq!(Quotas::new(endpoint, None)?.personal(), None);
+        Ok(())
+    }
 
     #[test]
     fn test_should_wait_for_both_limited_buckets() {

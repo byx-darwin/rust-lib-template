@@ -90,11 +90,11 @@ async fn test_should_share_counters_between_real_json_and_protobuf_requests() ->
     let shared = Quotas::new(
         Bucket::new("endpoint:shared", Quota::new(1, minute)),
         Some(personal),
-    );
+    )?;
     let other = Quotas::new(
         Bucket::new("endpoint:other", Quota::new(10, minute)),
         Some(personal),
-    );
+    )?;
     let limiter = RateLimiter::require(Some(MemoryStore::new()))?;
 
     let app = Application::configure()

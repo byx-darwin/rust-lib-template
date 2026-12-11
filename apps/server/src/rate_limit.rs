@@ -121,7 +121,11 @@ pub(crate) mod tests {
 
     use anyhow::Result;
     use laravel::{
-        Application, config::Env, http::Json, routing::Router, testing::MakesHttpRequests,
+        Application,
+        config::Env,
+        http::{Json, Request},
+        routing::Router,
+        testing::MakesHttpRequests,
     };
     use serde_json::json;
     use server_support::rate_limit::{Bucket, Quota};
@@ -239,6 +243,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir()?;
         let env = Env::from_iter([("APP_BASE_PATH", directory.path().to_string_lossy().as_ref())]);
         let limiter = RateLimiter::require(Some(UnavailableStore))?;
+        let quotas = Quotas::new(bucket("endpoint:widgets", 1, 5), None)?;
         let writes = Arc::new(AtomicUsize::new(0));
         let route_writes = Arc::clone(&writes);
         let app = Application::configure()
@@ -248,9 +253,7 @@ pub(crate) mod tests {
                     routes.post("/widgets", move || {
                         let writes = Arc::clone(&route_writes);
                         async move {
-                            limiter
-                                .check(endpoint_only("endpoint:widgets", 1, 5))
-                                .await?;
+                            limiter.check(quotas).await?;
                             writes.fetch_add(1, Ordering::Relaxed);
                             Ok::<_, Rejected>(Json(json!({"saved": true})))
                         }
@@ -267,10 +270,6 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    fn endpoint_only(key: &str, capacity: u64, seconds: u64) -> Quotas<'_> {
-        Quotas::new(bucket(key, capacity, seconds), None)
-    }
-
     fn bucket(key: &str, capacity: u64, seconds: u64) -> Bucket<'_> {
         Bucket::new(
             key,
@@ -285,12 +284,20 @@ pub(crate) mod tests {
         routes: &mut Router,
         limiter: &RateLimiter<MemoryStore>,
         path: &str,
-        quotas: Quotas<'static>,
+        endpoint: Bucket<'static>,
     ) {
         let limiter = limiter.clone();
-        routes.post(path, move || {
+        routes.post(path, move |request: Request| {
             let limiter = limiter.clone();
             async move {
+                // The fixture resolves session credentials before building a personal bucket.
+                let account_key = match request.header("x-test-session") {
+                    Some("test-session-a" | "test-session-b") => Some("person:alice"),
+                    Some("test-session-c") => Some("person:bob"),
+                    _ => None,
+                };
+                let personal = account_key.map(|key| bucket(key, 1, 11));
+                let quotas = Quotas::new(endpoint, personal).map_err(|_| Rejected::Unavailable)?;
                 limiter.check(quotas).await?;
                 Ok::<_, Rejected>(Json(json!({"saved": true})))
             }
@@ -300,40 +307,14 @@ pub(crate) mod tests {
     fn test_application(directory: &Path, store: MemoryStore) -> Result<Application> {
         let env = Env::from_iter([("APP_BASE_PATH", directory.to_string_lossy().as_ref())]);
         let limiter = RateLimiter::require(Some(store))?;
+        let widgets = bucket("endpoint:widgets", 2, 5);
+        let avatars = bucket("endpoint:avatars", 2, 5);
         Ok(Application::configure()
             .replace_env(env)
             .with_routing(move |routing, _| {
                 routing.api(move |routes| {
-                    let widgets = bucket("endpoint:widgets", 2, 5);
-                    let avatars = bucket("endpoint:avatars", 2, 5);
-                    let alice = Some(bucket("person:alice", 1, 11));
-                    let bob = Some(bucket("person:bob", 1, 11));
-                    // The fixture's two authenticated sessions have the same account ID.
-                    protect_json(
-                        routes,
-                        &limiter,
-                        "/anonymous/widgets",
-                        Quotas::new(widgets, None),
-                    );
-                    protect_json(
-                        routes,
-                        &limiter,
-                        "/anonymous/avatars",
-                        Quotas::new(avatars, None),
-                    );
-                    protect_json(
-                        routes,
-                        &limiter,
-                        "/alice-session-a/widgets",
-                        Quotas::new(widgets, alice),
-                    );
-                    protect_json(
-                        routes,
-                        &limiter,
-                        "/alice-session-b/avatars",
-                        Quotas::new(avatars, alice),
-                    );
-                    protect_json(routes, &limiter, "/bob/widgets", Quotas::new(widgets, bob));
+                    protect_json(routes, &limiter, "/widgets", widgets);
+                    protect_json(routes, &limiter, "/avatars", avatars);
                 });
             })
             .try_create()?)
@@ -345,58 +326,109 @@ pub(crate) mod tests {
         let store = MemoryStore::new();
         let app = test_application(directory.path(), store.clone())?;
 
-        app.post("/api/anonymous/widgets")
+        app.post("/api/widgets")
             .header("x-user-id", "alice")
+            .header("x-test-session", "person:alice")
             .await
             .assert_ok();
-        app.post("/api/alice-session-a/widgets").await.assert_ok();
-        app.post("/api/alice-session-b/avatars")
+        app.post("/api/widgets")
+            .header("x-test-session", "test-session-a")
+            .await
+            .assert_ok();
+        app.post("/api/avatars")
+            .header("x-test-session", "test-session-b")
             .await
             .assert_status(StatusCode::TOO_MANY_REQUESTS)
             .assert_header("retry-after", "11");
-        app.post("/api/alice-session-a/widgets")
+        app.post("/api/widgets")
+            .header("x-test-session", "test-session-a")
             .await
             .assert_status(StatusCode::TOO_MANY_REQUESTS)
             .assert_header("retry-after", "11");
-        app.post("/api/bob/widgets")
+        app.post("/api/widgets")
+            .header("x-test-session", "test-session-c")
             .await
             .assert_status(StatusCode::TOO_MANY_REQUESTS)
             .assert_header("retry-after", "5");
 
         // Alice's failure did not debit the avatars endpoint.
-        app.post("/api/anonymous/avatars").await.assert_ok();
-        app.post("/api/anonymous/avatars").await.assert_ok();
+        app.post("/api/avatars").await.assert_ok();
+        app.post("/api/avatars").await.assert_ok();
         store.set_now(5);
         // Rejected by the endpoint earlier, Bob still has his personal allowance.
-        app.post("/api/bob/widgets").await.assert_ok();
-        app.post("/api/alice-session-a/widgets")
+        app.post("/api/widgets")
+            .header("x-test-session", "test-session-c")
+            .await
+            .assert_ok();
+        app.post("/api/widgets")
+            .header("x-test-session", "test-session-a")
             .await
             .assert_status(StatusCode::TOO_MANY_REQUESTS)
             .assert_header("retry-after", "6");
         store.set_now(11);
-        app.post("/api/alice-session-b/avatars").await.assert_ok();
+        app.post("/api/avatars")
+            .header("x-test-session", "test-session-b")
+            .await
+            .assert_ok();
         Ok(())
     }
 
-    #[tokio::test]
-    async fn test_should_keep_shared_allowances_under_concurrent_requests() -> Result<()> {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_should_keep_personal_allowance_atomic_across_concurrent_endpoints() -> Result<()>
+    {
+        use tokio::sync::Barrier;
+
+        const WIDGETS: &str = "/api/widgets";
+        const AVATARS: &str = "/api/avatars";
+        const REQUESTS: usize = 8;
+
         let directory = tempfile::tempdir()?;
         let app = test_application(directory.path(), MemoryStore::new())?;
+        app.boot()
+            .await
+            .map_err(|error| anyhow::anyhow!("failed to boot the test application: {error}"))?;
+        let start = Arc::new(Barrier::new(REQUESTS));
         let mut requests = tokio::task::JoinSet::new();
-        for _ in 0..8 {
+        for (route, session) in [(WIDGETS, "test-session-a"), (AVATARS, "test-session-b")]
+            .into_iter()
+            .cycle()
+            .take(REQUESTS)
+        {
             let app = app.clone();
-            requests.spawn(async move { app.post("/api/anonymous/widgets").await.status() });
+            let start = Arc::clone(&start);
+            requests.spawn(async move {
+                start.wait().await;
+                (
+                    route,
+                    app.post(route)
+                        .header("x-test-session", session)
+                        .await
+                        .status(),
+                )
+            });
         }
-        let mut accepted = 0;
+        let mut admitted = Vec::new();
         let mut rejected = 0;
-        while let Some(status) = requests.join_next().await {
-            match status? {
-                StatusCode::OK => accepted += 1,
+        while let Some(result) = requests.join_next().await {
+            let (route, status) = result?;
+            match status {
+                StatusCode::OK => admitted.push(route),
                 StatusCode::TOO_MANY_REQUESTS => rejected += 1,
                 status => anyhow::bail!("unexpected response: {status}"),
             }
         }
-        assert_eq!((accepted, rejected), (2, 6));
+        assert_eq!((admitted.len(), rejected), (1, REQUESTS - 1));
+
+        // A separate caller can still use the entire remaining endpoint allowance.
+        for route in [WIDGETS, AVATARS] {
+            let remaining = 2 - usize::from(admitted.contains(&route));
+            for _ in 0..remaining {
+                app.post(route).await.assert_ok();
+            }
+            app.post(route)
+                .await
+                .assert_status(StatusCode::TOO_MANY_REQUESTS);
+        }
         Ok(())
     }
 

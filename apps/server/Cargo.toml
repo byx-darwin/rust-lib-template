@@ -83,3 +83,6 @@ workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+{%- if server_rate_limit %}
+tokio = { workspace = true, features = ["sync"] }
+{%- endif %}

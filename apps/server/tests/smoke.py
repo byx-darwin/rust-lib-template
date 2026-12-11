@@ -6,6 +6,7 @@ import json
 from http.cookies import SimpleCookie
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -29,8 +30,23 @@ def pb_varint(value):
     return bytes(encoded)
 
 
+def pb_tag(message, field_type, field_name, wire_type):
+    schema = (Path(__file__).resolve().parents[1] / "proto" / "payload_length.proto").read_text()
+    declaration = re.search(
+        rf"message\s+{message}\s*" r"\{\s*" rf"{field_type}\s+{field_name}\s*=\s*(\d+)\s*;\s*" r"\}",
+        schema,
+    )
+    if declaration is None:
+        raise ValueError(f"Missing {message}.{field_name} in the sample schema")
+    return pb_varint((int(declaration.group(1)) << 3) | wire_type)
+
+
 def pb_payload(size):
-    return b"\x0a" + pb_varint(size) + b"x" * size
+    return pb_tag("Payload", "bytes", "data", 2) + pb_varint(size) + b"x" * size
+
+
+def pb_length(size):
+    return pb_tag("PayloadLength", "uint64", "length", 0) + pb_varint(size)
 {%- endif %}
 
 
@@ -97,16 +113,16 @@ class ServerSmokeTest(unittest.TestCase):
         self.start_server()
         response = self.request(
             "/api/payload-length", {"Content-Type": "application/json"},
-            method="POST", body=b'{"data":[97,98,99]}',
+            method="POST", body=b'{"data":[120,120,120]}',
         )
         self.assertEqual(json.loads(response.read()), {"length": 3})
 
         response = self.request(
             "/pb/payload-length", {"Content-Type": "application/x-protobuf"},
-            method="POST", body=b"\x0a\x03abc",
+            method="POST", body=pb_payload(3),
         )
         self.assertEqual(response.getheader("Content-Type"), "application/x-protobuf")
-        self.assertEqual(response.read(), b"\x08\x03")
+        self.assertEqual(response.read(), pb_length(3))
 
     def test_should_return_protobuf_errors_for_wrong_media_and_bad_messages(self):
         self.start_server()
@@ -130,7 +146,7 @@ class ServerSmokeTest(unittest.TestCase):
         exact = pb_payload(data_size)
         self.assertEqual(len(exact), maximum)
         response = self.request("/pb/payload-length", headers, method="POST", body=exact)
-        self.assertEqual(response.read(), b"\x08" + pb_varint(data_size))
+        self.assertEqual(response.read(), pb_length(data_size))
 
         too_large = pb_payload(data_size + 1)
         for chunked in (False, True):
@@ -149,7 +165,7 @@ class ServerSmokeTest(unittest.TestCase):
         self.start_server(PB_MAX_REQUEST_BYTES="16")
         headers = {"Content-Type": "application/x-protobuf; version=1"}
         response = self.request("/pb/payload-length", headers, method="POST", body=pb_payload(14))
-        self.assertEqual(response.read(), b"\x08\x0e")
+        self.assertEqual(response.read(), pb_length(14))
         self.assertEqual(
             self.request("/pb/payload-length", headers, method="POST", body=b"").read(), b"",
         )
