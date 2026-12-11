@@ -9,7 +9,7 @@
 ## Workflow
 
 1. Fork the repository and create a branch.
-2. Make your changes, following the code style in `CLAUDE.md`.
+2. Make your changes, following the code style in [AGENTS.md](AGENTS.md).
 3. Run `make lint` to validate formatting and clippy lints.
 4. Run `make test` to verify all tests pass.
 5. Commit using conventional commits (`feat:`, `fix:`, `docs:`, `chore:`, etc.).

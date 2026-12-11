@@ -12,7 +12,7 @@ Read `testing.md` and the relevant subsystem guide from the [resolved Laravel do
 - Where a test factory is available, use Laravel's in-process HTTP helpers. Cover applicable authentication and authorization failures, field errors, success responses, and observable database or dispatch effects.
 - Use isolated database fixtures. Keep a named fake guard alive while making the request and asserting queued work, mail, events, or HTTP side effects.
 - Test jobs, listeners, and scheduled actions directly. Use framework clock controls for time-sensitive behavior where the installed test API supports them.
-- In the binary starter, put a `#[cfg(test)]` module next to `application(...)` in `apps/server/src/main.rs`. Use `#[tokio::test]`, configure the Laravel test application with `for_testing`, and call its in-process request helpers. For database tests, check the enabled driver and set an explicit test-only `DATABASE_URL` before running migrations.
+- In the binary starter, put in-process tests near `app::configure` in `apps/server/src/app.rs`. The starter test passes an isolated `Env`, builds the application with `try_create` and sends requests through `laravel::testing::MakesHttpRequests`. For database tests, use an explicit test-only `DATABASE_URL` for the selected driver before running migrations.
 - Laravel 0.2.0 also accepts `#[laravel::test(app = test_app)]` with a test factory defined in that module. A SQLite test factory can use `sqlite::memory:` and `refresh_database()`. Check for an application library and `app::testing::create` when using the default factory lookup in upstream examples.
 
 ## Real HTTP connection

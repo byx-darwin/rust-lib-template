@@ -15,6 +15,6 @@
 
 ## Reference
 
-- [CLAUDE.md](../CLAUDE.md) — agent guide with code style, security, and testing rules.
+- [AGENTS.md](../AGENTS.md) — agent guide with code style, security, and testing rules.
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — how to contribute.
 - [SECURITY.md](../SECURITY.md) — security policy and vulnerability reporting.

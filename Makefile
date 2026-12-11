@@ -32,7 +32,7 @@ fmt: ## Check code formatting with nightly rustfmt
 	@cargo +nightly fmt -- --check
 
 clippy: ## Lint with pedantic clippy rules
-	@cargo clippy --all-targets --all-features -- -D warnings -W clippy::pedantic
+	@cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 lint: fmt clippy ## Run fmt and clippy
 
@@ -101,9 +101,13 @@ release-dry-run: ## Preview release without executing
 update-submodule: ## Update git submodules recursively
 	@git submodule update --init --recursive --remote
 
-check-agent-sync: ## Verify CLAUDE.md exists
-	@test -f CLAUDE.md || { \
-		echo "CLAUDE.md is required for project-level agent instructions."; \
+check-agent-sync: ## Verify Claude Code imports the project agent guide
+	@test -s AGENTS.md || { \
+		echo "AGENTS.md must contain the project-level agent instructions."; \
+		exit 1; \
+	}
+	@test -f CLAUDE.md && test "$$(tr -d '\r' < CLAUDE.md)" = '@AGENTS.md' || { \
+		echo "CLAUDE.md must contain the @AGENTS.md import."; \
 		exit 1; \
 	}
 

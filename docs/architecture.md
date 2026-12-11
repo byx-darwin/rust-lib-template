@@ -7,14 +7,25 @@ This document describes the workspace layout of `{{ project-name }}` and the rat
 ```
 {{ project-name }}/
 ├── apps/
-│   └── cli/          # Binary crate — CLI entry point
+{%- if project_kind == "both" %}
+│   ├── cli/          # CLI binary
+{%- elsif project_kind == "cli" %}
+│   └── cli/          # CLI binary
+{%- endif %}
+{%- if project_kind != "cli" %}
+│   └── server/       # Laravel + Volo-HTTP server binary
+{%- endif %}
 ├── crates/
 │   └── core/         # Library crate — public API, domain types
+{%- if project_kind != "cli" %}
+├── database/migrations/  # Registered when a database driver is selected
+{%- endif %}
 ├── docs/             # Project documentation
 ├── specs/            # Feature specifications
 ├── Cargo.toml        # Workspace manifest
 ├── Makefile          # Automation targets
-└── CLAUDE.md         # Agent guide
+├── AGENTS.md         # Project agent guide
+└── CLAUDE.md         # Imports AGENTS.md for Claude Code
 ```
 
 ## Crate Roles
@@ -35,20 +46,131 @@ The main library crate is `crates/core`. It exposes:
 
 ### `apps/` — Binaries
 
-Binary crates are thin entry points. They:
+The binary entry points load configuration, wire application modules and return an exit status. Put application-specific code in the owning binary's modules. Put domain behavior shared by callers in `crates/core`.
 
-- Parse CLI arguments via `clap`.
-- Load and merge configuration.
-- Set up logging and signal handlers.
-- Wire libraries together and call into `crates/core`.
-- Handle process exit codes.
+{%- if project_kind == "cli" or project_kind == "both" %}
 
-Binaries should contain minimal logic. If a function is complex enough to unit-test, it belongs in a library crate.
+The CLI in `apps/cli` uses clap and keeps command implementations in `src/commands/`. See [CLI configuration](config.md) for file, environment and command-line settings.
+{%- endif %}
+{%- if project_kind != "cli" %}
+
+## Server layout
+
+```text
+apps/server/
+├── build.rs                  # Cargo watches migrations when a driver is enabled
+├── database/queue-migrations/ # Embedded with a database driver and Redis queue
+├── resources/views/          # Embedded when MiniJinja is selected
+├── src/
+│   ├── main.rs                # Run Laravel and shut down process resources
+│   ├── app.rs                 # Assemble the application and attach logging hooks
+│   ├── serve.rs               # Laravel serve command, Volo listener and shutdown
+│   ├── volo_adapter.rs        # Peer address and streaming HTTP body conversion
+│   ├── deployment.rs          # Environment and version configuration
+│   ├── logging/               # Shared log field projection
+│   ├── bounded_file.rs        # Optional size-rotated JSONL writer
+│   ├── order_logging.rs       # Structured order event and disclosure policy
+{%- if traceway %}
+│   ├── traceway.rs            # Optional OTLP logs, traces and metrics
+{%- endif %}
+│   ├── routes/
+│   │   ├── mod.rs             # Register each route file with its middleware group
+│   │   ├── api.rs             # /api/version
+{%- if laravel_session != "off" %}
+│   │   ├── web.rs             # /session
+{%- endif %}
+│   │   └── system.rs          # /health, /stream, and /preview when selected
+│   └── http/
+│       ├── mod.rs
+│       └── handlers/
+│           ├── mod.rs
+│           ├── system.rs
+{%- if laravel_session != "off" %}
+│           ├── session.rs
+{%- endif %}
+│           └── version.rs
+└── tests/                    # Process smoke and logging checks
+```
+
+### Startup and configuration
+
+Run server and Laravel console commands from the workspace root. The first build resolves the selected modules. If needed, run `cargo generate-lockfile` first and keep that file for later `--locked` commands.
+{%- if laravel_session != "off" %}
+
+Web sessions require an `APP_KEY`. For a fresh local project, generate the key in the workspace's `.env` before starting the server. Set a persistent `APP_KEY` in the deployment environment.
+
+```sh
+cargo run --locked -p {{ project-name }}-server -- key:generate
+```
+{%- endif %}
+
+```sh
+make run-server
+cargo run --locked -p {{ project-name }}-server -- route:list
+```
+
+`main.rs` runs the builder returned by `app::for_process()`. Laravel dispatches `serve` when no command is given. The `serve` command binds the configured address and forwards requests to the Laravel router through `volo_adapter.rs`. It keeps the optional file writer alive until the listener finishes draining.
+
+`app::configure(env)` is the shared entry point for application defaults, deployment configuration, route groups, commands and selected Laravel modules. `app::for_process()` reads the process environment and workspace `.env`, then attaches the runtime logging hooks. Process variables take precedence over `.env`. Use `SERVER_ADDR` to set the listener and `APP_URL` to set the public URL and accepted host. The `serve --host` and `--port` flags override the bind address. See [server configuration examples](../README.md#laravel--volo-http-服务器).
+
+The Rust test next to `app::configure` supplies an explicit `Env` and exercises the assembled application through Laravel's in-process request helpers. The process smoke tests open real sockets and exercise the Volo transport.
+
+### Routes and application modules
+
+Register method, path and middleware group in `routes/`. Implement HTTP input extraction and responses in `http/handlers/`, grouping larger handlers by resource. Laravel supplies the `/api` prefix for `routing.api` and the web middleware for `routing.web`. The `system` routes are registered without either group. The public paths and middleware groups follow the examples in the table.
+
+| Path | Group | Behavior |
+| --- | --- | --- |
+| `/api/version` | API | Returns the configured deployment version |
+| `/health` | System | Returns `ok` |
+| `/stream` | System | Sends two chunks, including during graceful shutdown |
+{%- if laravel_views %}
+| `/preview` | System | Renders the embedded MiniJinja view |
+{%- endif %}
+{%- if laravel_session != "off" %}
+| `/session` | Web | Counts visits using a session cookie |
+{%- endif %}
+
+Add `http/middleware/` for request middleware and register it through Laravel. Add `config/`, `models/`, `jobs/` or `console/` as the corresponding code is introduced. For business modules shared by HTTP and jobs, keep the operation in a service or a feature module and call it from the handler. Declare new modules in their parent module file. This template uses the Laravel 0.2.0 layout inside the server binary crate. [Laravel Rust directory structure](https://github.com/laravel/rust-framework/blob/v0.2.0/docs/structure.md)
+
+When you add a route that should be identifiable in exported telemetry, add its static route template to the reviewed list in `apps/server/src/logging/mod.rs`.
+
+### Databases, migrations and queues
+
+{%- if laravel_database != "none" %}
+
+`app.rs` embeds `database/migrations/` from the workspace root. `apps/server/build.rs` watches the migration directory for changes. Set the selected driver's `DATABASE_URL` as needed and rebuild after adding a migration.
+
+```sh
+cargo run --locked -p {{ project-name }}-server -- make:migration create_devices_table
+cargo run --locked -p {{ project-name }}-server -- migrate
+```
+
+Laravel asks for confirmation before running migrations when `APP_ENV` is unset or `production`. Set `APP_ENV=local` for local development.
+{%- else %}
+
+Generate with a database driver to enable application migrations. Database-backed projects keep them in the workspace's `database/migrations/` and register them in `app.rs`.
+{%- endif %}
+{%- if laravel_queue == "redis" %}
+
+Set `REDIS_URL` for the Redis queue and run `cargo run --locked -p {{ project-name }}-server -- queue:work` from the workspace root.
+{%- if laravel_database != "none" %}
+The Redis queue's failed-job table migration is bundled separately in `apps/server/database/queue-migrations/` and runs with `migrate`.
+{%- else %}
+Failed jobs are logged and discarded when the template has no database driver.
+{%- endif %}
+{%- endif %}
+{%- endif %}
 
 ## Dependency Flow
 
 ```
-apps/cli  ──depends on──>  crates/core
+{%- if project_kind == "cli" or project_kind == "both" %}
+apps/cli     ──> crates/core
+{%- endif %}
+{%- if project_kind != "cli" %}
+apps/server  ──> crates/core
+{%- endif %}
 ```
 
 The dependency arrow is one-way: binaries depend on libraries, never the reverse. `crates/core` must not depend on any `apps/` crate. This enforces:
@@ -65,7 +187,7 @@ The dependency arrow is one-way: binaries depend on libraries, never the reverse
 | Functionality reused by multiple binaries      | New library crate under `crates/`.        |
 | New binary (CLI, daemon, migration tool)       | New crate under `apps/`.                  |
 | Private implementation detail                  | `mod` (non-`pub`) in the relevant crate.  |
-| Third-party integration (e.g., database)       | New library crate if it pulls in many deps; otherwise a module in `core` behind a feature flag. |
+| Integration specific to one binary            | Add a module in that binary. Extract a crate when another application needs the integration. |
 
 ### Crate splitting guidelines
 
@@ -98,7 +220,7 @@ license = "MIT"
 repository = "https://github.com/byx-darwin/rust-lib-template"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 missing_docs = "warn"
 missing_debug_implementations = "warn"
 ```

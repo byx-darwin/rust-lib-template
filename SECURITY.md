@@ -14,7 +14,7 @@ Only the latest release is actively supported with security patches.
 
 ## Security Expectations
 
-This repository is a Rust workspace template. Users are responsible for following the security guidelines in `CLAUDE.md`, including:
+This repository is a Rust workspace template. Users are responsible for following the security guidelines in [AGENTS.md](AGENTS.md), including:
 
 - Never committing `.env` files or secrets.
 - Running `cargo audit` and `cargo deny check` on dependency changes.

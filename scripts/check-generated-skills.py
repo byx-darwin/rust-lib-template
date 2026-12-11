@@ -96,7 +96,9 @@ def check(kind, project):
     if actual != files or guides - actual:
         raise ValueError(f"{kind}: missing {(files | guides) - actual}, unexpected {actual - files}")
 
-    index = (project / "CLAUDE.md").read_text(encoding="utf-8")
+    if (project / "CLAUDE.md").read_text(encoding="utf-8").strip() != "@AGENTS.md":
+        raise ValueError(f"{kind}: CLAUDE.md must import AGENTS.md")
+    index = (project / "AGENTS.md").read_text(encoding="utf-8")
     prefix = ".agents/skills/"
     links = [url[len(prefix):] for url in destinations(MARKDOWN.parse(index)) if url.startswith(prefix)]
     if sorted(links) != sorted(guides):

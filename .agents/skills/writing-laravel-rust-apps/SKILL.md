@@ -17,8 +17,8 @@ New server and combined projects resolve dependencies for their selected feature
 
 ## Work with the generated server
 
-- `apps/server/src/main.rs` builds the Laravel application and registers routes, selected modules, and the Volo implementation of `serve`. Use `routing.api` or `routing.web` as appropriate. The API group supplies the `/api` prefix. The web group is where the selected session middleware runs.
-- `apps/server/src/volo_adapter.rs` adapts the completed Laravel router to Volo. Keep connection metadata, body conversion, and streaming in the adapter. Keep routing, validation, and middleware with Laravel.
+- `apps/server/src/app.rs` assembles Laravel and its selected modules. Declare paths in `routes/` and write handlers in `http/handlers/`. The API group supplies the `/api` prefix. The web group is where the selected session middleware runs. See the [server layout](../../../docs/architecture.md#server-layout).
+- `apps/server/src/serve.rs` implements the Volo listener for Laravel's `serve` command. `volo_adapter.rs` forwards connection metadata and converts streaming HTTP bodies. Keep routing, validation and middleware with Laravel.
 - Keep handlers resource-oriented. Decode input, authorize the action, call the domain operation, and return a Laravel response. Extract shared work into its owning module when a route, job, or command also needs it.
 - Check the server manifest and application configuration before using a database driver, guard, view engine, or frontend stack.
 - After [initializing the lockfile](#initialize-the-workspace-lockfile), run console commands from the workspace root with `cargo run --locked -p example-server -- route:list`, substituting the actual server package name. Use `make run-server` to serve the generated project.

@@ -320,12 +320,7 @@ mod tests {
         if std::env::var_os("TRACEWAY_LOOPBACK_FIXTURE").is_none() {
             return Ok(());
         }
-        let env = Env::from_process();
-        crate::traceway::prepare(&env)?;
-        let app = crate::application(env)
-            .with_logging(crate::traceway::install_layer)
-            .with_logging(|layers, _| crate::logging::install(layers, None))
-            .try_create()?;
+        let app = crate::app::for_process()?.try_create()?;
         let guard = app.init_logging()?;
         tracing::trace!(target:"fixture::third_party", phone=PHONE, "private-fixture-body");
         tracing::debug!(target:"fixture::third_party", phone=PHONE, "private-fixture-body");

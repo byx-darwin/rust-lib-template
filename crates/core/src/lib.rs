@@ -49,7 +49,7 @@ pub enum CoreError {
 /// Core result type alias.
 pub type Result<T> = std::result::Result<T, CoreError>;
 
-/// Example domain struct demonstrating CLAUDE.md conventions.
+/// Example domain struct demonstrating AGENTS.md conventions.
 ///
 /// Implements `Debug`, uses `typed-builder` style for structs
 /// with many fields, and validates input at construction.

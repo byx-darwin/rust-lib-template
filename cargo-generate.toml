@@ -66,3 +66,6 @@ traceway = { prompt = "Enable Traceway logs, tracing and metrics (OTLP/HTTP)?", 
 
 [conditional.'traceway == false']
 ignore = ["apps/server/src/traceway.rs", "apps/server/src/traceway", "apps/server/tests/traceway.py"]
+
+[conditional.'laravel_session == "off"']
+ignore = ["apps/server/src/routes/web.rs", "apps/server/src/http/handlers/session.rs"]
