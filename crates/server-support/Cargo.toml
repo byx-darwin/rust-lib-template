@@ -1,0 +1,22 @@
+[package]
+name = "{{ project-name }}-server-support"
+description = "Optional server protocol and admission support for {{ project-name }}"
+categories = ["web-programming"]
+keywords = ["http", "server"]
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+
+[dependencies]
+{%- if server_protobuf %}
+mime = "0.3"
+prost.workspace = true
+prost-types.workspace = true
+{%- endif %}
+
+[lints]
+workspace = true

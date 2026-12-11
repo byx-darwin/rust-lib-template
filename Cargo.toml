@@ -23,6 +23,10 @@ thiserror = "2.0.18"
 tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "time", "signal"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+{%- if server_protobuf %}
+prost = "0.14"
+prost-types = "0.14"
+{%- endif %}
 
 # CLI dependencies
 clap = { version = "4.5", features = ["derive", "env"] }

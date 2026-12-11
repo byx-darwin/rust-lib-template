@@ -38,6 +38,9 @@ This guide applies to the Rust 2024 workspace template and the projects it gener
 
 Codex discovers project skills in `.agents/skills/`. Claude Code loads this guide through `CLAUDE.md`. In Claude Code, open the linked `SKILL.md` before starting the corresponding task.
 
+- For GitHub Issues, use the [issue tracker guide](docs/agents/issue-tracker.md) and the [triage label mapping](docs/agents/triage-labels.md).
+- Before deciding on domain terminology or architecture, consult the [domain documentation guide](docs/agents/domain.md).
+
 {% if project_kind != "server" -%}
 ## CLI Skills
 

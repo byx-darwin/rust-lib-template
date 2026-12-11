@@ -145,7 +145,7 @@ jobs:
             name="template-$kind-ci"
             options=()
             if [[ "$kind" == both ]]; then
-              options=(--define laravel_session=memory --define laravel_database=sqlite --define laravel_views=true --define traceway=true)
+              options=(--define server_protobuf=true --define server_rate_limit=true --define laravel_session=memory --define laravel_database=sqlite --define laravel_views=true --define traceway=true)
             fi
             cargo +stable generate --path "$source_dir" --destination "$RUNNER_TEMP" --name "$name" --vcs none --no-workspace --silent --define 'description=Generated template CI project' --define "project_kind=$kind" "${options[@]}"
             "$skills_python" scripts/check-generated-skills.py "$kind" "$RUNNER_TEMP/$name"
@@ -177,6 +177,16 @@ jobs:
               cargo audit
             )
           done
+
+          name=template-rate-limit-ci
+          cargo +stable generate --path "$source_dir" --destination "$RUNNER_TEMP" --name "$name" --vcs none --no-workspace --silent --define 'project_kind=server' --define 'server_rate_limit=true'
+          (
+            cd "$RUNNER_TEMP/$name"
+            cargo generate-lockfile
+            cargo test --locked -p "$name-server" rate_limit::
+            cargo build --locked -p "$name-server"
+            python3 apps/server/tests/smoke.py "target/debug/$name-server"
+          )
 
   # ── MSRV check ─────────────────────────────────────────────
   msrv:

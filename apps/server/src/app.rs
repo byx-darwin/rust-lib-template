@@ -48,6 +48,9 @@ pub(crate) fn configure(env: Env) -> Result<ApplicationBuilder> {
     let public_url = env
         .get::<String>("APP_URL")
         .unwrap_or_else(|| default_app_url(address));
+{%- if server_protobuf %}
+    let protobuf_limit = env.get::<std::num::NonZeroUsize>("PB_MAX_REQUEST_BYTES");
+{%- endif %}
     env.validate()?;
 
     let defaults = [
@@ -97,7 +100,20 @@ pub(crate) fn configure(env: Env) -> Result<ApplicationBuilder> {
             views.namespace("server", laravel::embed!("resources/views"));
         })
 {%- endif %}
+{%- if server_protobuf %}
+        .with_errors(|errors, _| {
+            errors.respond(|response, _, request| {
+                if routes::is_protobuf_route(request) {
+                    crate::http::handlers::protobuf::body_limit_error(response)
+                } else {
+                    response
+                }
+            });
+        })
+        .with_routing(move |routing, _| routes::register(routing, protobuf_limit))
+{%- else %}
         .with_routing(|routing, _| routes::register(routing))
+{%- endif %}
         .with_commands(|commands, _| {
             commands.add::<VoloServe>();
         }))

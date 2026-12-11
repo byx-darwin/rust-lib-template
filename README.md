@@ -70,6 +70,8 @@ cargo run -- completions bash > ~/.bash_completion.d/{{ project-name }}
 | `laravel_queue` | `sync`、`redis` | `sync` |
 | `laravel_views` | MiniJinja 页面开关 `true`、`false` | `false` |
 | `traceway` | Traceway 日志、链路追踪和基础指标 `true`、`false` | `false` |
+| `server_protobuf` | Protobuf over HTTP `true`、`false` | `false` |
+| `server_rate_limit` | 双层限流和应用自管计数接口 `true`、`false` | `false` |
 {%- if project_kind != "cli" %}
 
 生成后的应用装配在 `apps/server/src/app.rs`，路由和处理器分别在 `apps/server/src/routes/` 和 `apps/server/src/http/handlers/`。[服务端架构和扩展位置](docs/architecture.md#server-layout)
