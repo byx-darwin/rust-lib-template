@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use anyhow::Result;
 use laravel::{Application, config::Env, foundation::ApplicationBuilder};
 
-use crate::{bounded_file, deployment, logging, routes, serve::VoloServe};
+use crate::{bounded_file, deployment, http::errors, logging, routes, serve::VoloServe};
 {%- if laravel_database != "none" %}
 
 laravel::db::migrations!(fn migrations = "../../database/migrations");
@@ -100,16 +100,13 @@ pub(crate) fn configure(env: Env) -> Result<ApplicationBuilder> {
             views.namespace("server", laravel::embed!("resources/views"));
         })
 {%- endif %}
-{%- if server_protobuf %}
-        .with_errors(|errors, _| {
-            errors.respond(|response, _, request| {
-                if routes::is_protobuf_route(request) {
-                    crate::http::handlers::protobuf::body_limit_error(response)
-                } else {
-                    response
-                }
-            });
+        .with_middleware(|config, _| {
+            config.prepend(errors::RenderApiErrors);
         })
+        .with_errors(|config, _| {
+            config.respond(errors::capture);
+        })
+{%- if server_protobuf %}
         .with_routing(move |routing, _| routes::register(routing, protobuf_limit))
 {%- else %}
         .with_routing(|routing, _| routes::register(routing))
@@ -117,6 +114,11 @@ pub(crate) fn configure(env: Env) -> Result<ApplicationBuilder> {
         .with_commands(|commands, _| {
             commands.add::<VoloServe>();
         }))
+}
+
+/// Build the router used by the HTTP listener, including API errors and request IDs.
+pub(crate) fn router(app: Application) -> axum::Router {
+    errors::wrap(app.into_router())
 }
 
 fn default_app_url(address: SocketAddr) -> String {

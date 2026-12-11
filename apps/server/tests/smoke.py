@@ -30,6 +30,48 @@ def pb_varint(value):
     return bytes(encoded)
 
 
+def pb_read_varint(data, offset):
+    value = 0
+    for shift in range(0, 70, 7):
+        if offset >= len(data):
+            raise AssertionError("Truncated protobuf varint")
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 127) << shift
+        if byte < 128:
+            return value, offset
+    raise AssertionError("Invalid protobuf varint")
+
+
+def pb_fields(data):
+    fields = {}
+    offset = 0
+    while offset < len(data):
+        tag, offset = pb_read_varint(data, offset)
+        number, wire_type = tag >> 3, tag & 7
+        if wire_type == 0:
+            value, offset = pb_read_varint(data, offset)
+        elif wire_type == 2:
+            size, offset = pb_read_varint(data, offset)
+            end = offset + size
+            if end > len(data):
+                raise AssertionError("Truncated protobuf field")
+            value, offset = data[offset:end], end
+        else:
+            raise AssertionError(f"Unexpected protobuf wire type {wire_type}")
+        fields.setdefault(number, []).append(value)
+    return fields
+
+
+def pb_error(body):
+    status = pb_fields(body)
+    details = {}
+    for value in status.get(3, []):
+        message = pb_fields(value)
+        details[message[1][0]] = pb_fields(message[2][0])
+    return status[1][0], details
+
+
 def pb_tag(message, field_type, field_name, wire_type):
     schema = (Path(__file__).resolve().parents[1] / "proto" / "payload_length.proto").read_text()
     declaration = re.search(
@@ -107,7 +149,80 @@ class ServerSmokeTest(unittest.TestCase):
         if response.status != expected_status:
             self.fail(f"HTTP {response.status} for {route}: {response.read(512)!r}")
         return response
+
+    def test_should_send_consistent_request_ids_and_json_errors(self):
+        self.start_server()
+        supplied = {"X-Request-Id": "client-selected-id"}
+        response = self.request("/api/version", supplied)
+        success_id = response.getheader("X-Request-Id")
+        self.assertTrue(success_id)
+        self.assertNotEqual(success_id, supplied["X-Request-Id"])
+        response.read()
+
+        for accept, expected_type in (
+            ("application/problem+json", "application/problem+json"),
+            ("application/json", "application/json"),
+            ('application/json;profile="custom", application/problem+json;q=0.5', "application/problem+json"),
+            ('application/json;profile="custom,application/json,x", application/problem+json;q=0.5', "application/problem+json"),
+            ("application/problem+json;q=0, application/json;q=0.5, */*;q=1", "application/json"),
+        ):
+            with self.subTest(accept=accept):
+                response = self.request("/api/missing", {"Accept": accept, **supplied}, 404)
+                problem = json.loads(response.read())
+                self.assertEqual(response.getheader("Content-Type"), expected_type)
+                self.assertEqual(response.getheader("Cache-Control"), "no-store")
+                self.assertIn("Accept", response.getheader("Vary"))
+                self.assertEqual(problem["status"], 404)
+                self.assertEqual(problem["code"], "ROUTE_NOT_FOUND")
+                self.assertTrue(problem["requestId"])
+                self.assertEqual(problem["requestId"], response.getheader("X-Request-Id"))
+                self.assertNotIn(problem["requestId"], (success_id, supplied["X-Request-Id"]))
+
+        response = self.request("/api/missing", expected_status=404, method="HEAD")
+        self.assertTrue(response.getheader("X-Request-Id"))
+        self.assertEqual(response.read(), b"")
+
 {%- if server_protobuf %}
+
+    def assert_pb_error(self, response, expected_code, expected_reason):
+        code, details = pb_error(response.read())
+        self.assertEqual(code, expected_code)
+        self.assertEqual(
+            details[b"type.googleapis.com/google.rpc.ErrorInfo"],
+            {1: [expected_reason], 2: [b"rust-lib-template"]},
+        )
+        request_id = response.getheader("X-Request-Id")
+        self.assertTrue(request_id)
+        self.assertEqual(
+            details[b"type.googleapis.com/google.rpc.RequestInfo"],
+            {1: [request_id.encode()]},
+        )
+
+    def test_should_encode_protobuf_routing_errors_and_keep_allow_and_request_id(self):
+        self.start_server()
+        for path, status, rpc_code, reason in (
+            ("/pb/missing", 404, 5, b"ROUTE_NOT_FOUND"),
+            ("/pb/payload-length", 405, 12, b"METHOD_NOT_ALLOWED"),
+        ):
+            with self.subTest(path=path):
+                response = self.request(path, expected_status=status)
+                self.assertEqual(response.getheader("Content-Type"), "application/x-protobuf")
+                self.assertEqual(response.getheader("Cache-Control"), "no-store")
+                if status == 405:
+                    self.assertIn("POST", response.getheader("Allow"))
+                request_id = response.getheader("X-Request-Id")
+                self.assertTrue(request_id)
+                self.assert_pb_error(response, rpc_code, reason)
+
+    def test_should_choose_unsupported_media_type_regardless_of_body_framing(self):
+        self.start_server(PB_MAX_REQUEST_BYTES="16")
+        for body, chunked in ((b"x" * 17, False), ([b"x" * 17], True)):
+            response = self.request(
+                "/pb/payload-length", {"Content-Type": "application/json"}, 415,
+                method="POST", body=body, encode_chunked=chunked,
+            )
+            self.assertEqual(response.getheader("Content-Type"), "application/x-protobuf")
+            self.assert_pb_error(response, 3, b"UNSUPPORTED_MEDIA_TYPE")
 
     def test_should_use_one_operation_for_json_and_protobuf(self):
         self.start_server()
@@ -126,9 +241,9 @@ class ServerSmokeTest(unittest.TestCase):
 
     def test_should_return_protobuf_errors_for_wrong_media_and_bad_messages(self):
         self.start_server()
-        for content_type, payload, status, message in (
-            ("application/json", b"{", 415, b"expected application/x-protobuf"),
-            ("application/x-protobuf", b"\x0a\x02x", 400, b"invalid protobuf body"),
+        for content_type, payload, status, reason in (
+            ("application/json", b"{", 415, b"UNSUPPORTED_MEDIA_TYPE"),
+            ("application/x-protobuf", b"\x0a\x02x", 400, b"INVALID_REQUEST_BODY"),
         ):
             with self.subTest(content_type=content_type):
                 response = self.request(
@@ -136,7 +251,19 @@ class ServerSmokeTest(unittest.TestCase):
                     method="POST", body=payload,
                 )
                 self.assertEqual(response.getheader("Content-Type"), "application/x-protobuf")
-                self.assertEqual(response.read(), b"\x08\x03\x12" + bytes([len(message)]) + message)
+                self.assert_pb_error(response, 3, reason)
+
+    def test_should_publish_only_public_validation_fields(self):
+        self.start_server()
+        response = self.request(
+            "/api/payload-length", {"Content-Type": "application/json"}, 422,
+            method="POST", body=b'{"data":"private-input-fixture"}',
+        )
+        raw = response.read()
+        self.assertNotIn(b"private-input-fixture", raw)
+        problem = json.loads(raw)
+        self.assertEqual(problem["code"], "VALIDATION_FAILED")
+        self.assertEqual(problem["violations"], [{"field": "data", "code": "INVALID_FIELD"}])
 
     def test_should_apply_the_inclusive_protobuf_body_limit(self):
         self.start_server()
@@ -159,7 +286,7 @@ class ServerSmokeTest(unittest.TestCase):
                     "/pb/payload-length", request_headers, 413, method="POST", body=body, encode_chunked=chunked,
                 )
                 self.assertEqual(response.getheader("Content-Type"), "application/x-protobuf")
-                self.assertTrue(response.read().startswith(b"\x08\x08"))
+                self.assert_pb_error(response, 8, b"REQUEST_BODY_TOO_LARGE")
 
     def test_should_use_the_configured_limit_for_the_protobuf_route(self):
         self.start_server(PB_MAX_REQUEST_BYTES="16")
@@ -192,6 +319,19 @@ class ServerSmokeTest(unittest.TestCase):
                             and row.get("fields", {}).get("status") == 200 for row in events), events)
         stdout = (Path(self.directory.name) / "server.log").read_text()
         self.assertNotIn("GET /api/version", stdout)
+
+    def test_should_log_the_sent_error_status_and_request_id(self):
+        self.start_server(app_env="local", LOG_FORMAT="json", LOG_CHANNEL="stderr", RUST_LOG="info")
+        response = self.request("/api/missing", expected_status=404)
+        request_id = response.getheader("X-Request-Id")
+        self.assertEqual(json.loads(response.read())["requestId"], request_id)
+        self.stop_server()
+        events = [json.loads(line) for line in self.stderr_path.read_text().splitlines()
+                  if line.startswith("{")]
+        statuses = [event["fields"]["status"] for event in events
+                    if event.get("target") == "laravel::request"
+                    and event.get("request", {}).get("id") == request_id]
+        self.assertEqual(statuses, [404])
 
     def test_local_warn_suppresses_access_log(self):
         self.start_server(app_env="local", LOG_FORMAT="json", LOG_CHANNEL="stderr", RUST_LOG="warn")

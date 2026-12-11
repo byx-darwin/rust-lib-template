@@ -7,6 +7,8 @@ use crate::http::handlers::version;
 pub(super) fn register(routes: &mut Router) {
     routes.get("/version", version::show);
 {%- if server_protobuf %}
-    routes.post("/payload-length", crate::http::handlers::protobuf::json);
+    routes
+        .post("/payload-length", crate::http::handlers::protobuf::json)
+        .middleware(crate::http::errors::PublicValidationFields(&["data"]));
 {%- endif %}
 }

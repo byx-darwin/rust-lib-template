@@ -3,13 +3,12 @@
 use std::future::{Ready, ready};
 
 use axum::extract::{FromRequest, Request as RawRequest};
-use laravel::http::{Json, Request, Response, StatusCode, header};
+use laravel::http::{IntoResponse, Json, Request, Response, StatusCode, header};
 use prost::Message;
 use serde::Serialize;
 use server_support::protobuf;
 
-const INVALID_ARGUMENT: i32 = 3;
-const RESOURCE_EXHAUSTED: i32 = 8;
+use crate::http::errors::ApiError;
 
 #[laravel::input]
 #[derive(Message)]
@@ -35,7 +34,7 @@ pub(crate) fn json(Json(payload): Json<Payload>) -> Ready<Json<PayloadLength>> {
 }
 
 pub(crate) async fn binary(request: RawRequest) -> laravel::Result<Response> {
-    dispatch_binary(request, |payload| payload_length(&payload)).await
+    dispatch_binary(request, |payload| Ok(payload_length(&payload))).await
 }
 
 /// Decode bounded input before calling the application's operation.
@@ -45,44 +44,22 @@ pub(crate) async fn binary(request: RawRequest) -> laravel::Result<Response> {
 /// Returns Laravel's error when reading or bounding the request body fails.
 pub(crate) async fn dispatch_binary<T: Message + Default, U: Message>(
     request: RawRequest,
-    operation: impl FnOnce(T) -> U,
+    operation: impl FnOnce(T) -> Result<U, ApiError>,
 ) -> laravel::Result<Response> {
     let content_type = request.headers().get(header::CONTENT_TYPE);
     if !protobuf::accepts_content_type(content_type.and_then(|value| value.to_str().ok())) {
-        return Ok(error_response(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            INVALID_ARGUMENT,
-            "expected application/x-protobuf",
-        ));
+        return Ok(ApiError::from_status(StatusCode::UNSUPPORTED_MEDIA_TYPE).into_response());
     }
 
     let request = Request::from_request(request, &()).await?;
     let body = request.content().map_or(&[][..], AsRef::as_ref);
-    Ok(match protobuf::decode_body(body) {
-        Ok(payload) => protobuf_response(operation(payload).encode_to_vec(), StatusCode::OK),
-        Err(_) => error_response(
-            StatusCode::BAD_REQUEST,
-            INVALID_ARGUMENT,
-            "invalid protobuf body",
-        ),
+    let result = protobuf::decode_body(body)
+        .map_err(|_| ApiError::from_status(StatusCode::BAD_REQUEST))
+        .and_then(operation);
+    Ok(match result {
+        Ok(value) => protobuf_response(value.encode_to_vec(), StatusCode::OK),
+        Err(error) => error.into_response(),
     })
-}
-
-pub(crate) fn body_limit_error(mut response: Response) -> Response {
-    if response.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        *response.body_mut() = axum::body::Body::from(protobuf::encode_status(
-            RESOURCE_EXHAUSTED,
-            "protobuf body exceeds the route limit",
-            Vec::new(),
-        ));
-        response.headers_mut().remove(header::CONTENT_LENGTH);
-        response = response.with_header(header::CONTENT_TYPE, protobuf::CONTENT_TYPE);
-    }
-    response
-}
-
-fn error_response(status: StatusCode, code: i32, message: &str) -> Response {
-    protobuf_response(protobuf::encode_status(code, message, Vec::new()), status)
 }
 
 fn protobuf_response(body: Vec<u8>, status: StatusCode) -> Response {
@@ -123,7 +100,7 @@ mod tests {
                             async move {
                                 dispatch_binary(request, move |payload: Payload| {
                                     calls.fetch_add(1, Ordering::Relaxed);
-                                    payload_length(&payload)
+                                    Ok(payload_length(&payload))
                                 })
                                 .await
                             }
@@ -132,7 +109,7 @@ mod tests {
                 });
             })
             .try_create()?;
-        let router = app.into_router();
+        let router = crate::app::router(app);
         let request = |content_type: &str, body: &'static [u8]| {
             RawRequest::builder()
                 .method(Method::POST)
@@ -165,12 +142,12 @@ mod tests {
                     .and_then(|value| value.to_str().ok()),
                 Some(protobuf::CONTENT_TYPE)
             );
-            let body = to_bytes(response.into_body(), 256).await?;
+            let body = to_bytes(response.into_body(), 1024).await?;
             let status = protobuf::Status::decode(body)?;
             let code = if expected == StatusCode::PAYLOAD_TOO_LARGE {
-                RESOURCE_EXHAUSTED
+                8
             } else {
-                INVALID_ARGUMENT
+                3
             };
             assert_eq!(status.code, code);
             assert_eq!(calls.load(Ordering::Relaxed), 0);

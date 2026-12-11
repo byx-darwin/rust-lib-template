@@ -82,6 +82,7 @@ apps/server/
 │   │   └── system.rs          # /health, /stream, and /preview when selected
 │   └── http/
 │       ├── mod.rs
+│       ├── errors.rs          # API status mappings, request IDs, and error encoding
 │       └── handlers/
 │           ├── mod.rs
 │           ├── system.rs
@@ -134,13 +135,20 @@ Register method, path and middleware group in `routes/`. Implement HTTP input ex
 Add `http/middleware/` for request middleware and register it through Laravel. Add `config/`, `models/`, `jobs/` or `console/` as the corresponding code is introduced. For business modules shared by HTTP and jobs, keep the operation in a service or a feature module and call it from the handler. Declare new modules in their parent module file. This template uses the Laravel 0.2.0 layout inside the server binary crate. [Laravel Rust directory structure](https://github.com/laravel/rust-framework/blob/v0.2.0/docs/structure.md)
 
 When you add a route that should be identifiable in exported telemetry, add its static route template to the reviewed list in `apps/server/src/logging/mod.rs`.
+
+### API errors and request IDs
+
+The server attaches the shared error renderer to its Laravel router. Paths under `/api` return JSON Problem Details. When enabled, paths under `/pb` return `google.rpc.Status` with typed details. Both formats use the same HTTP status and public business code. The renderer also covers unknown API paths and unsupported methods.
+
+Each API request receives a Laravel-generated `X-Request-Id`. Find the same ID in error details and request logs. Clients can read the header from success and error responses. Publish validation field paths at the route that declares its input schema. See the [HTTP error contract](../specs/server-http-errors-spec.md) for status mappings and migration guidance.
+
 {%- if server_protobuf %}
 
 ### Protobuf over HTTP
 
 `POST /pb/payload-length` accepts one `application/x-protobuf` message defined in `apps/server/proto/payload_length.proto`. Its JSON counterpart at `POST /api/payload-length` accepts `{"data":[97,98,99]}`. Both call the same payload-length operation. Define your own message types, routes, authentication, and error details when adding a real endpoint.
 
-Laravel's `LimitBody` defaults to 2 MiB per request. Set `PB_MAX_REQUEST_BYTES` to a positive byte count to override the sample route. Register additional PB routes under `/pb/` and set `LimitBody` on routes that need a different limit. For another URL namespace, update the Protobuf route predicate before registering it. The predicate selects which routes return PB `google.rpc.Status` when Laravel rejects a body with `413` before handler execution. The handler checks the media type before reading the body and returns PB errors for unsupported media (`415`) and invalid protobuf (`400`). The reusable codecs and status encoder live in `crates/server-support`.
+Laravel's `LimitBody` defaults to 2 MiB per request. Set `PB_MAX_REQUEST_BYTES` to a positive byte count to override the sample route. Register additional PB routes under `/pb/` and set `LimitBody` on routes that need a different limit. For another URL namespace, update the encoding selection in `http/errors.rs` when registering the routes. The API renderer encodes body-limit failures and routing failures as PB `google.rpc.Status` within the configured namespace. The handler checks the media type before reading the body and returns PB errors for unsupported media (`415`) and invalid protobuf (`400`). The reusable codecs and status encoder live in `crates/server-support`.
 {%- endif %}
 {%- if server_rate_limit %}
 

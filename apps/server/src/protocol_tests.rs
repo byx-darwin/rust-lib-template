@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context, Error, Result, ensure};
 use axum::extract::Request;
 use laravel::{
-    Application,
+    config::Env,
     http::{IntoResponse, Json},
 };
 use prost::Message;
@@ -97,87 +97,85 @@ async fn test_should_share_counters_between_real_json_and_protobuf_requests() ->
     )?;
     let limiter = RateLimiter::require(Some(MemoryStore::new()))?;
 
-    let app = Application::configure()
-        .with_envs([
-            ("APP_BASE_PATH", directory.path().to_string_lossy().as_ref()),
-            ("APP_ENV", "testing"),
-            ("APP_URL", "http://localhost"),
-            ("CACHE_STORE", "memory"),
-        ])
-        .with_routing(move |routing, _| {
-            routing.routes(move |routes| {
-                let json_limiter = limiter.clone();
-                routes.post("/quota-test/json", move |body: Json<Payload>| {
-                    let limiter = json_limiter.clone();
-                    async move {
-                        match limiter.check(shared).await {
-                            Ok(()) => protobuf::json(body).await.into_response(),
-                            Err(rejected) => rejected.into_response(),
-                        }
+    let app = crate::app::configure(Env::from_iter([
+        ("APP_BASE_PATH", directory.path().to_string_lossy().as_ref()),
+        ("APP_ENV", "testing"),
+        ("APP_URL", "http://localhost"),
+        ("CACHE_STORE", "memory"),
+    ]))?
+    .with_routing(move |routing, _| {
+        routing.routes(move |routes| {
+            let json_limiter = limiter.clone();
+            routes.post("/api/quota-test/json", move |body: Json<Payload>| {
+                let limiter = json_limiter.clone();
+                async move {
+                    match limiter.check(shared).await {
+                        Ok(()) => protobuf::json(body).await.into_response(),
+                        Err(rejected) => rejected.into_response(),
                     }
-                });
-                let binary_limiter = limiter.clone();
-                routes.post("/quota-test/pb", move |request: Request| {
-                    let limiter = binary_limiter.clone();
-                    async move {
-                        match limiter.check(shared).await {
-                            Ok(()) => protobuf::binary(request).await,
-                            Err(rejected) => Ok(rejected.into_protobuf_response()),
-                        }
-                    }
-                });
-                routes.post("/quota-test/other", move || {
-                    let limiter = limiter.clone();
-                    async move {
-                        match limiter.check(other).await {
-                            Ok(()) => Json(serde_json::json!({"ok": true})).into_response(),
-                            Err(rejected) => rejected.into_response(),
-                        }
-                    }
-                });
+                }
             });
-        })
-        .try_create()?;
+            let binary_limiter = limiter.clone();
+            routes.post("/pb/quota-test", move |request: Request| {
+                let limiter = binary_limiter.clone();
+                async move {
+                    match limiter.check(shared).await {
+                        Ok(()) => protobuf::binary(request).await,
+                        Err(rejected) => Ok(rejected.into_protobuf_response()),
+                    }
+                }
+            });
+            routes.post("/api/quota-test/other", move || {
+                let limiter = limiter.clone();
+                async move {
+                    match limiter.check(other).await {
+                        Ok(()) => Json(serde_json::json!({"ok": true})).into_response(),
+                        Err(rejected) => rejected.into_response(),
+                    }
+                }
+            });
+        });
+    })
+    .try_create()?;
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let address = listener.local_addr()?;
     let server = tokio::spawn(
-        Server::new(LaravelService(app.into_router())).run(DefaultIncoming::from(listener)),
+        Server::new(LaravelService(crate::app::router(app))).run(DefaultIncoming::from(listener)),
     );
     let result = async {
         let json = b"{\"data\":[120]}";
         let pb = b"\x0a\x01x";
-        let first = post(address, "/quota-test/json", "application/json", json).await?;
+        let first = post(address, "/api/quota-test/json", "application/json", json).await?;
         assert_eq!(first.status, 200);
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&first.body)?,
             serde_json::json!({"length": 1})
         );
 
-        let blocked = post(address, "/quota-test/pb", "application/x-protobuf", pb).await?;
-        assert_eq!(blocked.status, 429);
-        assert_eq!(blocked.retry_after.as_deref(), Some("60"));
-        assert_eq!(Status::decode(blocked.body.as_slice())?.code, 8);
+        let blocked = post(address, "/pb/quota-test", "application/x-protobuf", pb).await?;
+        assert_pb_rate_limit(&blocked, "60")?;
 
-        let next = post(address, "/quota-test/other", "application/json", b"{}").await?;
+        let next = post(address, "/api/quota-test/other", "application/json", b"{}").await?;
         assert_eq!(next.status, 200);
-        let personal = post(address, "/quota-test/other", "application/json", b"{}").await?;
+        let personal = post(address, "/api/quota-test/other", "application/json", b"{}").await?;
         assert_eq!(
             (personal.status, personal.retry_after.as_deref()),
             (429, Some("120"))
         );
 
-        let blocked_json = post(address, "/quota-test/json", "application/json", json).await?;
-        let blocked_pb = post(address, "/quota-test/pb", "application/x-protobuf", pb).await?;
+        let blocked_json = post(address, "/api/quota-test/json", "application/json", json).await?;
+        let blocked_pb = post(address, "/pb/quota-test", "application/x-protobuf", pb).await?;
         assert_eq!(
             (blocked_json.status, blocked_json.retry_after.as_deref()),
             (429, Some("120"))
         );
+        let problem: serde_json::Value = serde_json::from_slice(&blocked_json.body)?;
         assert_eq!(
-            (blocked_pb.status, blocked_pb.retry_after.as_deref()),
-            (429, Some("120"))
+            problem.get("code").and_then(serde_json::Value::as_str),
+            Some("RATE_LIMITED")
         );
-        assert_eq!(Status::decode(blocked_pb.body.as_slice())?.code, 8);
+        assert_pb_rate_limit(&blocked_pb, "120")?;
         Ok(())
     }
     .await;
@@ -188,4 +186,24 @@ async fn test_should_share_counters_between_real_json_and_protobuf_requests() ->
         Ok(outcome) => outcome.map_err(Error::from_boxed)?,
     }
     result
+}
+
+fn assert_pb_rate_limit(reply: &HttpReply, delay: &str) -> Result<()> {
+    assert_eq!(
+        (reply.status, reply.retry_after.as_deref()),
+        (429, Some(delay))
+    );
+    let status = Status::decode(reply.body.as_slice())?;
+    assert_eq!(status.code, 8);
+    let info = status
+        .details
+        .iter()
+        .find(|detail| detail.type_url == "type.googleapis.com/google.rpc.ErrorInfo")
+        .context("rate-limited response must include ErrorInfo")?;
+    // Use the stable Google field tags rather than the production encoder's structs.
+    assert_eq!(
+        info.value.as_slice(),
+        b"\x0a\x0cRATE_LIMITED\x12\x11rust-lib-template"
+    );
+    Ok(())
 }
