@@ -25,9 +25,3 @@ pub(super) fn register(routing: &mut Routing{%- if server_protobuf %}, protobuf_
     routing.web(web::register);
 {%- endif %}
 }
-{%- if server_protobuf %}
-
-pub(super) fn is_protobuf_route(request: &laravel::http::Request) -> bool {
-    request.current_route().is_some() && request.resembles("pb/*")
-}
-{%- endif %}

@@ -79,10 +79,7 @@ impl Rejected {
     pub fn into_protobuf_response(self) -> Response {
         use server_support::protobuf;
 
-        let code = match self {
-            Self::Limited(_) => 8,   // RESOURCE_EXHAUSTED
-            Self::Unavailable => 14, // UNAVAILABLE
-        };
+        let code = crate::http::errors::ApiError::from_status(self.status()).rpc();
         let body = protobuf::encode_status(code, self.to_string(), Vec::new());
         let response = Response::new(body)
             .with_status(self.status())

@@ -47,3 +47,119 @@ pub fn encode_status(code: i32, message: impl Into<String>, details: Vec<Any>) -
     }
     .encode_to_vec()
 }
+
+#[derive(Clone, PartialEq, Message)]
+struct ErrorInfo {
+    #[prost(string, tag = "1")]
+    reason: String,
+    #[prost(string, tag = "2")]
+    domain: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct RequestInfo {
+    #[prost(string, tag = "1")]
+    request_id: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct BadRequest {
+    #[prost(message, repeated, tag = "1")]
+    field_violations: Vec<FieldViolation>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct FieldViolation {
+    #[prost(string, tag = "1")]
+    field: String,
+    #[prost(string, tag = "3")]
+    reason: String,
+}
+
+/// Encode the public API error contract with standard Google RPC details.
+#[must_use]
+pub fn encode_public_error<'a>(
+    code: i32,
+    title: &str,
+    reason: &str,
+    request_id: &str,
+    violations: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Vec<u8> {
+    let mut details = vec![
+        detail(
+            "ErrorInfo",
+            &ErrorInfo {
+                reason: reason.to_owned(),
+                domain: "rust-lib-template".into(),
+            },
+        ),
+        detail(
+            "RequestInfo",
+            &RequestInfo {
+                request_id: request_id.to_owned(),
+            },
+        ),
+    ];
+    let field_violations: Vec<_> = violations
+        .map(|(field, reason)| FieldViolation {
+            field: field.to_owned(),
+            reason: reason.to_owned(),
+        })
+        .collect();
+    if !field_violations.is_empty() {
+        details.push(detail("BadRequest", &BadRequest { field_violations }));
+    }
+
+    encode_status(code, title, details)
+}
+
+fn detail(name: &str, message: &impl Message) -> Any {
+    Any {
+        type_url: format!("type.googleapis.com/google.rpc.{name}"),
+        value: message.encode_to_vec(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_should_use_google_rpc_field_tags_for_public_error_details()
+    -> Result<(), prost::DecodeError> {
+        let status = Status::decode(
+            encode_public_error(
+                3,
+                "Validation failed",
+                "VALIDATION_FAILED",
+                "sample-id",
+                [("count", "INVALID")].into_iter(),
+            )
+            .as_slice(),
+        )?;
+        assert_eq!(status.code, 3);
+        assert_eq!(status.details.len(), 3);
+        for (name, value) in [
+            (
+                "ErrorInfo",
+                b"\x0a\x11VALIDATION_FAILED\x12\x11rust-lib-template".as_slice(),
+            ),
+            ("RequestInfo", b"\x0a\x09sample-id".as_slice()),
+            (
+                "BadRequest",
+                b"\x0a\x10\x0a\x05count\x1a\x07INVALID".as_slice(),
+            ),
+        ] {
+            let url = format!("type.googleapis.com/google.rpc.{name}");
+            assert_eq!(
+                status
+                    .details
+                    .iter()
+                    .find(|detail| detail.type_url == url)
+                    .map(|detail| detail.value.as_slice()),
+                Some(value),
+            );
+        }
+        Ok(())
+    }
+}

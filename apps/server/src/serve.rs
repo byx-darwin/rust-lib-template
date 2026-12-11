@@ -6,7 +6,7 @@ use tokio::net::TcpListener;
 use volo::net::DefaultIncoming;
 use volo_http::server::Server;
 
-use crate::{bounded_file, volo_adapter::LaravelService};
+use crate::{app, bounded_file, volo_adapter::LaravelService};
 
 /// Serve the Laravel application through Volo-HTTP.
 #[derive(clap::Parser)]
@@ -36,7 +36,7 @@ impl VoloServe {
             .with_context(|| format!("failed to listen on {host} port {port}"))?;
         console.line(format!("Listening on {}", listener.local_addr()?));
 
-        let result = Server::new(LaravelService(app.clone().into_router()))
+        let result = Server::new(LaravelService(app::router(app.clone())))
             .run(DefaultIncoming::from(listener))
             .await;
         result
