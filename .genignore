@@ -9,6 +9,9 @@ target/
 *.key
 secrets/
 /.local/release-verification/
+/AGENTS.override.md
+/.cache/workflows/
+/.cache/diff-review/
 /.swarm/
 /.claude-flow/
 /.claude/

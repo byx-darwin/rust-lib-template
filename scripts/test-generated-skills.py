@@ -1,4 +1,4 @@
-"""Regression tests for metadata and local links in generated Skills."""
+"""Regression tests for generated guidance, skills, and local state exclusions."""
 
 from pathlib import Path
 import runpy
@@ -8,7 +8,8 @@ import tempfile
 import unittest
 
 checker = Path(__file__).with_name("check-generated-skills.py")
-check_guide = runpy.run_path(str(checker))["check_guide"]
+checks = runpy.run_path(str(checker))
+check_guide = checks["check_guide"]
 
 
 class GuideValidationTests(unittest.TestCase):
@@ -55,6 +56,84 @@ class GuideValidationTests(unittest.TestCase):
                 self.validate("name: sample\ndescription: test", f"[link]({target})")
 
 
+class ProjectValidationTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.project = Path(directory.name)
+        self.write("AGENTS.md", "# Example Agent Guide\n[Verification](docs/agents/verification.md#checks)\n")
+        self.write("CLAUDE.md", "@AGENTS.md\n")
+        self.write("docs/index.md", "[Verification](agents/verification.md)\n")
+        self.write("docs/agents/verification.md", "# Verification\n## Checks\n")
+        self.write("specs/index.md", "# Specifications\n")
+        self.write("apps/server/Cargo.toml", "[package]\n")
+        self.write(".env.example", "APP_ENV=local\n")
+
+    def write(self, path, text):
+        target = self.project / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    def validate(self, kind="server"):
+        checks["check_project_files"](kind, self.project)
+
+    def test_rendered_project(self):
+        self.validate()
+
+    def test_missing_local_link_and_heading(self):
+        for link, error in (
+            ("../apps/cli/Cargo.toml", "missing link target"),
+            ("agents", "missing link target"),
+            ("agents/verification.md#other", "missing heading"),
+            ("../../outside.md", "link leaves the generated project"),
+        ):
+            with self.subTest(link=link), self.assertRaisesRegex(ValueError, error):
+                self.write("docs/index.md", f"[Extra]({link})\n")
+                self.validate()
+
+    def test_unresolved_template_instruction(self):
+        self.write("AGENTS.md", "# {{ project-name }} Agent Guide\n")
+        with self.assertRaisesRegex(ValueError, "unrendered"):
+            self.validate()
+
+    def test_claude_import_must_be_one_line(self):
+        self.write("CLAUDE.md", "@AGENTS.md\n\n")
+        with self.assertRaisesRegex(ValueError, "CLAUDE.md"):
+            self.validate()
+
+    def test_missing_index_entry(self):
+        self.write("docs/index.md", "# Index\n")
+        with self.assertRaisesRegex(ValueError, "missing index entry"):
+            self.validate()
+
+    def test_starter_excludes_maintainer_files(self):
+        self.write("scripts/check-generated-skills.py", "# maintainer test\n")
+        with self.assertRaisesRegex(ValueError, "maintainer|unexpected"):
+            self.validate()
+
+    def test_starter_rejects_copied_local_agent_state(self):
+        for name in ("AGENTS.override.md", ".cache/workflows/state.json", ".cache/diff-review/report.md"):
+            with self.subTest(name=name):
+                self.write(name, "fixture")
+                with self.assertRaisesRegex(ValueError, "unexpected local agent state"):
+                    self.validate()
+                (self.project / name).unlink()
+                if name.startswith(".cache/"):
+                    (self.project / name).parent.rmdir()
+
+    def test_server_rejects_cli_app(self):
+        self.write("apps/cli/Cargo.toml", "[package]\n")
+        with self.assertRaisesRegex(ValueError, "apps/cli"):
+            self.validate()
+
+    def test_cli_pages_hidden_from_server_index(self):
+        self.write("docs/cli-patterns.md", "# CLI Patterns\n")
+        self.validate()
+        self.write("docs/index.md", "[Verification](agents/verification.md)\n[CLI](cli-patterns.md)\n")
+        with self.assertRaisesRegex(ValueError, "server.*CLI"):
+            self.validate()
+
+
 class LocalTemplateTests(unittest.TestCase):
     def test_generation_with_local_runtime_files(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -64,6 +143,9 @@ class LocalTemplateTests(unittest.TestCase):
             shutil.copyfile(checker.parents[1] / ".genignore", source / ".genignore")
             (source / "README.md").write_text("{{ project-name }}", encoding="utf-8")
             artifacts = (
+                "AGENTS.override.md",
+                ".cache/workflows/nested/state.json",
+                ".cache/diff-review/nested/report.md",
                 ".local/release-verification/archive.zip", ".swarm/memory.db",
                 ".claude-flow/session.db", ".claude/settings.local.json", ".mcp.json",
                 "ruvector.db", "ruvector.db-wal",
@@ -80,7 +162,8 @@ class LocalTemplateTests(unittest.TestCase):
             output = root / "local-probe"
             self.assertEqual((output / "README.md").read_text(encoding="utf-8").strip(), "local-probe")
             for relative in artifacts:
-                self.assertFalse((output / relative).exists(), relative)
+                with self.subTest(path=relative):
+                    self.assertFalse((output / relative).exists())
 
 
 if __name__ == "__main__":

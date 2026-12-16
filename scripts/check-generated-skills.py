@@ -1,4 +1,4 @@
-"""Verify generated Skills using Python 3.10+ and generated-skills-requirements.txt."""
+"""Check a generated workspace using generated-skills-requirements.txt."""
 
 import argparse
 import re
@@ -21,6 +21,16 @@ LARAVEL = {
     "validation-and-input",
     "writing-laravel-rust-apps",
 }
+CLI_PAGES = {Path(f"docs/{name}.md") for name in ("cli-patterns", "config", "shell-completions")}
+MAINTAINER_FILES = (
+    "cargo-generate.toml",
+    ".genignore",
+    "scripts/check-generated-skills.py",
+    "scripts/test-generated-skills.py",
+    "scripts/generated-skills-requirements.txt",
+    "specs/logging-system-design.md",
+)
+LOCAL_AGENT_STATE = ("AGENTS.override.md", ".cache/workflows", ".cache/diff-review")
 NOTICES = {"UPSTREAM.md", "LICENSE.laravel-rust.md"}
 MARKDOWN = MarkdownIt("commonmark").enable("table")
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---(?:\n|\Z)", re.DOTALL)
@@ -72,19 +82,75 @@ def check_guide(file):
     if not isinstance(description, str) or not description.strip():
         raise ValueError(f"{file}: description must be a nonempty string")
 
-    for link in destinations(MARKDOWN.parse(content[header.end():])):
+    check_links(file, content[header.end():])
+
+
+def check_links(file, content, *, project=None):
+    targets = set()
+    for link in destinations(MARKDOWN.parse(content)):
         url = urlsplit(link)
         if url.scheme or url.netloc:
             continue
-        target = file.parent / unquote(url.path) if url.path else file
+        target = (file.parent / unquote(url.path)).resolve() if url.path else file.resolve()
+        if project is not None and not target.is_relative_to(project):
+            raise ValueError(f"{file}: link leaves the generated project: {link}")
         if not target.is_file():
             raise ValueError(f"{file}: missing link target: {link}")
         if url.fragment and target.suffix.lower() == ".md":
             if unquote(url.fragment) not in heading_ids(target.read_text(encoding="utf-8")):
                 raise ValueError(f"{file}: missing heading: {link}")
+        targets.add(target)
+    return targets
+
+
+def check_project_files(kind, project):
+    project = project.resolve()
+    for name in MAINTAINER_FILES:
+        path = project / name
+        if path.exists() or path.is_symlink():
+            raise ValueError(f"{kind}: unexpected maintainer file: {name}")
+    for name in LOCAL_AGENT_STATE:
+        path = project / name
+        if path.exists() or path.is_symlink():
+            raise ValueError(f"{kind}: unexpected local agent state: {name}")
+    if not (project / ".env.example").is_file():
+        raise ValueError(f"{kind}: missing .env.example")
+
+    for app in ("cli", "server"):
+        app_path = project / "apps" / app
+        if kind == "both" or app == kind:
+            if not (app_path / "Cargo.toml").is_file():
+                raise ValueError(f"{kind}: missing apps/{app}/Cargo.toml")
+        elif app_path.exists() or app_path.is_symlink():
+            raise ValueError(f"{kind}: unexpected apps/{app}")
+
+    if (project / "CLAUDE.md").read_text(encoding="utf-8").splitlines() != ["@AGENTS.md"]:
+        raise ValueError(f"{kind}: CLAUDE.md must import AGENTS.md on its only line")
+
+    indexes = {
+        "docs/index.md": ("docs", "docs/agents"),
+        "specs/index.md": ("specs",),
+    }
+    guides = ("AGENTS.md", "docs/agents/verification.md", *indexes)
+    for name in guides:
+        file = project / name
+        content = file.read_text(encoding="utf-8")
+        if not content.strip() or re.search(r"\{[%{]", content):
+            raise ValueError(f"{file}: empty or unrendered instructions")
+        targets = check_links(file, content, project=project)
+        for folder in indexes.get(name, ()):
+            for page in sorted((project / folder).glob("*.md")):
+                if page == file or page.name == "README.md":
+                    continue
+                if kind == "server" and page.relative_to(project) in CLI_PAGES:
+                    if page in targets:
+                        raise ValueError(f"{kind}: unexpected CLI page in {name}: {page.name}")
+                elif page not in targets:
+                    raise ValueError(f"{kind}: missing index entry for {page.relative_to(project)}")
 
 
 def check(kind, project):
+    check_project_files(kind, project)
     expected = {"cli": CLI, "server": LARAVEL, "both": CLI | LARAVEL}[kind]
     root = project / ".agents/skills"
     source = Path(__file__).resolve().parents[1] / ".agents/skills"
@@ -96,8 +162,6 @@ def check(kind, project):
     if actual != files or guides - actual:
         raise ValueError(f"{kind}: missing {(files | guides) - actual}, unexpected {actual - files}")
 
-    if (project / "CLAUDE.md").read_text(encoding="utf-8").strip() != "@AGENTS.md":
-        raise ValueError(f"{kind}: CLAUDE.md must import AGENTS.md")
     index = (project / "AGENTS.md").read_text(encoding="utf-8")
     prefix = ".agents/skills/"
     links = [url[len(prefix):] for url in destinations(MARKDOWN.parse(index)) if url.startswith(prefix)]
@@ -111,7 +175,7 @@ def check(kind, project):
         if relative in guides:
             check_guide(file)
 
-    print(f"{kind}: verified {len(guides)} skills and their index")
+    print(f"{kind}: verified rendered guidance, indexes, and {len(guides)} skills")
 
 
 if __name__ == "__main__":
