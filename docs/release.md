@@ -178,20 +178,25 @@ cargo release patch
 {% if project_kind == "server" -%}
 {% assign homebrew_binary = project-name | append: "-server" -%}
 {% endif -%}
-{% assign homebrew_name_parts = homebrew_binary | downcase | replace: "_", "-" | split: "-" -%}
+{% assign homebrew_binary_parts = homebrew_binary | downcase | replace: "_", "-" | split: "-" -%}
 {% capture homebrew_formula -%}
-  {%- for part in homebrew_name_parts -%}
+  {%- for part in homebrew_binary_parts -%}
     {%- if part != "" -%}-{{ part }}{%- endif -%}
   {%- endfor -%}
 {%- endcapture -%}
 {% assign homebrew_formula = homebrew_formula | remove_first: "-" -%}
+{% assign homebrew_initial = homebrew_formula | slice: 0, 1 -%}
+{% if "0123456789" contains homebrew_initial -%}
+{% assign homebrew_formula = homebrew_formula | prepend: "app-" -%}
+{% endif -%}
+{% assign homebrew_formula_parts = homebrew_formula | split: "-" -%}
 This Apple Silicon example installs `{{ homebrew_binary }}`. Replace
 `OWNER/REPOSITORY` with your release repository, update the version to match the
 tag and archive name, and use the SHA-256 of that archive.
 
 ```ruby
 # Formula/{{ homebrew_formula }}.rb
-class {% for part in homebrew_name_parts %}{{ part | capitalize }}{% endfor %} < Formula
+class {% for part in homebrew_formula_parts %}{{ part | capitalize }}{% endfor %} < Formula
   desc "Short description of {{ homebrew_binary }}"
   homepage "https://github.com/OWNER/REPOSITORY"
   url "https://github.com/OWNER/REPOSITORY/releases/download/v0.1.0/{{ homebrew_binary }}-0.1.0-aarch64-apple-darwin.tar.gz"
