@@ -65,7 +65,7 @@ This document describes the release workflow for `{{ project-name }}`.
 
 7. **Update Homebrew formula (if applicable)**
 
-   See [Homebrew](#homebrew) below.
+   See [Homebrew](#homebrew-formula) below.
 
 ## Conventional Commits
 
@@ -174,24 +174,40 @@ cargo release patch
 
 ### Option 1: Manual formula
 
-After a GitHub Release with attached binaries, update the Homebrew formula:
+{% assign homebrew_binary = project-name -%}
+{% if project_kind == "server" -%}
+{% assign homebrew_binary = project-name | append: "-server" -%}
+{% endif -%}
+{% assign homebrew_name_parts = homebrew_binary | downcase | replace: "_", "-" | split: "-" -%}
+{% capture homebrew_formula -%}
+  {%- for part in homebrew_name_parts -%}
+    {%- if part != "" -%}-{{ part }}{%- endif -%}
+  {%- endfor -%}
+{%- endcapture -%}
+{% assign homebrew_formula = homebrew_formula | remove_first: "-" -%}
+This Apple Silicon example installs `{{ homebrew_binary }}`. Replace
+`OWNER/REPOSITORY` with your release repository, update the version to match the
+tag and archive name, and use the SHA-256 of that archive.
 
 ```ruby
-# Formula/{{ project-name }}.rb
-class {{ project-name | capitalize }} < Formula
-  desc "Short description of {{ project-name }}"
-  homepage "https://github.com/byx-darwin/rust-lib-template"
-  url "https://github.com/byx-darwin/rust-lib-template/releases/download/v0.1.0/{{ project-name }}-aarch64-apple-darwin.tar.gz"
+# Formula/{{ homebrew_formula }}.rb
+class {% for part in homebrew_name_parts %}{{ part | capitalize }}{% endfor %} < Formula
+  desc "Short description of {{ homebrew_binary }}"
+  homepage "https://github.com/OWNER/REPOSITORY"
+  url "https://github.com/OWNER/REPOSITORY/releases/download/v0.1.0/{{ homebrew_binary }}-0.1.0-aarch64-apple-darwin.tar.gz"
   sha256 "<sha256>"
   version "0.1.0"
   license "MIT"
 
+  depends_on :macos
+  depends_on arch: :arm64
+
   def install
-    bin.install "{{ project-name }}"
+    bin.install "{{ homebrew_binary }}"
   end
 
   test do
-    system "#{bin}/{{ project-name }} --version"
+    system bin/"{{ homebrew_binary }}", "--version"
   end
 end
 ```
