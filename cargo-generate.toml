@@ -64,6 +64,7 @@ laravel_redis = { prompt = "Use Redis for Laravel cache?", type = "bool", defaul
 laravel_queue = { prompt = "Laravel queue driver", type = "string", choices = ["sync", "redis"], default = "sync" }
 laravel_views = { prompt = "Enable Laravel MiniJinja views?", type = "bool", default = false }
 traceway = { prompt = "Enable Traceway logs, tracing and metrics (OTLP/HTTP)?", type = "bool", default = false }
+server_http_client = { prompt = "Enable the Volo-HTTP client for outbound JSON and Protobuf?", type = "bool", default = false }
 server_protobuf = { prompt = "Enable Protobuf over HTTP?", type = "bool", default = false }
 server_rate_limit = { prompt = "Enable two-layer rate limiting interfaces?", type = "bool", default = false }
 
@@ -78,6 +79,9 @@ ignore = ["crates/server-support/src/rate_limit.rs", "apps/server/src/rate_limit
 
 [conditional.'server_protobuf == false || server_rate_limit == false']
 ignore = ["apps/server/src/protocol_tests.rs"]
+
+[conditional.'server_http_client == false']
+ignore = ["apps/server/src/integrations"]
 
 [conditional.'traceway == false']
 ignore = ["apps/server/src/traceway.rs", "apps/server/src/traceway", "apps/server/tests/traceway.py"]

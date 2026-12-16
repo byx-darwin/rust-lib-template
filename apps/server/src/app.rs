@@ -51,6 +51,9 @@ pub(crate) fn configure(env: Env) -> Result<ApplicationBuilder> {
 {%- if server_protobuf %}
     let protobuf_limit = env.get::<std::num::NonZeroUsize>("PB_MAX_REQUEST_BYTES");
 {%- endif %}
+{%- if server_http_client %}
+    let http_client = crate::integrations::http_client::Client::from_env(&env)?;
+{%- endif %}
     env.validate()?;
 
     let defaults = [
@@ -85,6 +88,11 @@ pub(crate) fn configure(env: Env) -> Result<ApplicationBuilder> {
             config.server.port = address.port();
         })
         .with_config(deployment::configure)
+{%- if server_http_client %}
+        .with_services(move |services| {
+            services.instance(http_client);
+        })
+{%- endif %}
 {%- if laravel_database != "none" %}
         .with_migrations(migrations())
 {%- endif %}

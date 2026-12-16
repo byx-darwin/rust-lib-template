@@ -253,14 +253,38 @@ class TracewayTest(smoke.ServerSmokeTest):
                 env = {k: v for k, v in os.environ.items() if not k.startswith(("OTEL_", "APP_"))}
                 env.update(RUST_LOG="warn", OTEL_LOGS_EXPORTER=mode, OTEL_METRICS_EXPORTER="none",
                            OTEL_EXPORTER_OTLP_ENDPOINT=collector.base, TRACEWAY_LOOPBACK_FIXTURE="1")
+{%- if server_http_client %}
+                env.update(
+                    RUST_LOG="debug,volo_http::client::transport::tls=trace,"
+                             "volo::net::tls::rustls=trace,rustls::client=trace",
+                    LOG_FORMAT="json", APP_LOG_BOUNDED_FILE="true", APP_LOG_FILE_LEVEL="debug",
+                )
+                outbound_canaries = (
+                    b"private-fixture-query", b"private-fixture-auth", b"private-fixture-native", b"origin.test",
+                )
+{%- endif %}
                 with tempfile.TemporaryDirectory() as tmp:
                     probe = subprocess.run(fixture, cwd=tmp, env=env, capture_output=True, timeout=20)
+{%- if server_http_client %}
+                    files = (Path(tmp) / "storage/logs/bounded/default").glob("events-*.jsonl")
+                    file_log = b"\n".join(file.read_bytes() for file in files)
+{%- endif %}
                 self.assertEqual(probe.returncode, 0, (probe.stdout, probe.stderr))
                 self.assertIn(b"1 passed", probe.stdout)
+{%- if server_http_client %}
+                for output in (probe.stdout + probe.stderr, file_log):
+                    self.assertIn(b"outbound_fixture", output)
+                    for marker in outbound_canaries:
+                        self.assertNotIn(marker, output)
+{%- endif %}
                 logs, spans = [], []
                 while not collector.received.empty():
                     path, _, packet = collector.received.get_nowait()
                     self.assertNotIn(b"private-fixture", packet)
+{%- if server_http_client %}
+                    for marker in outbound_canaries:
+                        self.assertNotIn(marker, packet)
+{%- endif %}
                     if path.endswith("/v1/logs"):
                         for resource in ExportLogsServiceRequest.FromString(packet).resource_logs:
                             for scope in resource.scope_logs:
@@ -284,6 +308,12 @@ class TracewayTest(smoke.ServerSmokeTest):
                 if mode == "none":
                     self.assertFalse(logs)
                     continue
+{%- if server_http_client %}
+                outbound = [r for r in logs if self.attrs(r).get("operation") and
+                            self.attrs(r)["operation"].string_value == "outbound_fixture"]
+                self.assertEqual(len(outbound), 1)
+                self.assertEqual(self.attrs(outbound[0])["status"].int_value, 200)
+{%- endif %}
                 phone = [r for r in logs if self.attrs(r).get("context") and
                          "[PHONE]" in self.attrs(r)["context"].string_value]
                 self.assertEqual(sorted(r.severity_number for r in phone), [1, 5, 9, 13, 17])

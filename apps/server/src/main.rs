@@ -9,6 +9,9 @@ mod app;
 mod bounded_file;
 mod deployment;
 mod http;
+{%- if server_http_client %}
+pub mod integrations;
+{%- endif %}
 mod logging;
 pub mod order_logging;
 {%- if server_protobuf and server_rate_limit %}

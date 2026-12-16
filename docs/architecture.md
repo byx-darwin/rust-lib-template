@@ -70,6 +70,9 @@ apps/server/
 │   ├── logging/               # Shared log field projection
 │   ├── bounded_file.rs        # Optional size-rotated JSONL writer
 │   ├── order_logging.rs       # Structured order event and disclosure policy
+{%- if server_http_client %}
+│   ├── integrations/         # Optional Volo-HTTP outbound client
+{%- endif %}
 {%- if traceway %}
 │   ├── traceway.rs            # Optional OTLP logs, traces and metrics
 {%- endif %}
@@ -141,6 +144,33 @@ When you add a route that should be identifiable in exported telemetry, add its 
 The server attaches the shared error renderer to its Laravel router. Paths under `/api` return JSON Problem Details. When enabled, paths under `/pb` return `google.rpc.Status` with typed details. Both formats use the same HTTP status and public business code. The renderer also covers unknown API paths and unsupported methods.
 
 Each API request receives a Laravel-generated `X-Request-Id`. Find the same ID in error details and request logs. Clients can read the header from success and error responses. Publish validation field paths at the route that declares its input schema. See the [HTTP error contract](../specs/server-http-errors-spec.md) for status mappings and migration guidance.
+
+{%- if server_http_client %}
+
+### Outbound HTTP client
+
+Set `HTTP_CLIENT_UPSTREAMS` in the process environment or workspace `.env` to register public HTTPS providers. An empty configuration leaves the registry empty. Keep credentials in separate environment variables or a secret manager.
+
+```json
+{
+  "directory": {
+    "url": "https://directory.example.org",
+    "settings": {
+      "response_bytes": 16384,
+      "max_in_flight": 4
+    }
+  }
+}
+```
+
+Resolve `integrations::http_client::Client` through Laravel. Use `Operation::new("directory", "user_info", Method::GET, &["users", "me"])` to identify the provider, operation and relative path. Use `send_json` with typed `serde` data and `send_protobuf` with application-owned `prost` messages. A bodyless JSON call can pass `None::<&()>`. `CallOptions` accepts application-supplied authorization, query data and trusted request context. `send_empty`, `send_json_empty` and `send_protobuf_empty` require an empty successful response.
+
+Calls send once by default. Select `Retry::ReadOnly` for a confirmed side-effect-free GET/HEAD, or `Retry::Idempotent` with a stable upstream-supported idempotency key. Both allow at most three attempts including the first, within one deadline. The client keeps status and validated Retry-After from unsuccessful responses. The application maps outbound errors to its API contract.
+
+The default limits are 3 seconds through response headers (including DNS, TCP and TLS), 3 seconds per retryable attempt, 10 seconds total, 256 KiB per encoded request and response, and four concurrent calls per upstream within the process limit of sixteen. Use `headers_timeout_ms`, `attempt_timeout_ms` and `total_timeout_ms` to tune the budgets. A retryable attempt cannot exceed 3 seconds. Use an explicit empty-response method if the provider returns no bytes. Request-ID and trace-parent propagation are separate explicit upstream settings. Each attempt owns its DNS workers, including TCP fallback. The outbound client currently uses one HTTP/1.1 request per connection because Volo-HTTP 0.6.0 can detach a TLS handshake when reusing an idle connection. Duplicate upstream aliases are rejected at startup. See the [outbound HTTP spec](../specs/server-http-client-spec.md).
+
+On Unix, the outbound TLS tests require the `openssl` command on `PATH` to generate a temporary test CA and certificate.
+{%- endif %}
 
 {%- if server_protobuf %}
 
