@@ -215,23 +215,33 @@ cargo dist build
 cargo dist plan
 ```
 
+{% if project_kind != "server" -%}
 ## cargo-binstall Metadata
 
-Add `[package.metadata.binstall]` to `apps/cli/Cargo.toml` so users can install with `cargo binstall`:
+Set `workspace.package.repository` in the workspace `Cargo.toml` to the repository
+that hosts the release assets. Replace the existing `[package.metadata.binstall]`
+section in `apps/cli/Cargo.toml` with the following example to match the archives
+created by the release workflow:
 
 ```toml
 [package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }.tar.gz"
-bin-dir = "{ name }-{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-url = "{ repo }/releases/download/v{ version }/{{ project-name }}-{ version }-{ target }.tar.gz"
+bin-dir = "{ bin }{ binary-ext }"
 pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/{{ project-name }}-{ version }-{ target }.zip"
+pkg-fmt = "zip"
 ```
 
-Users can then install via:
+After the CLI crate is published to crates.io and its release assets are available,
+install it by package name:
 
 ```bash
-cargo binstall {{ project-name }}
+cargo binstall {{ project-name }}-cli
 ```
 
+{% endif -%}
 ## Post-Release
 
 - Verify the GitHub Release has correct binaries and changelog.
