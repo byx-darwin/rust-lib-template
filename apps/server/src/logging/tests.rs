@@ -121,3 +121,74 @@ fn typed_order_event_respects_each_subscribers_level() {
     assert_eq!(local.load(Ordering::Relaxed), 1);
     assert_eq!(cloud.load(Ordering::Relaxed), 2);
 }
+
+{%- if server_http_client %}
+#[test]
+fn test_should_export_only_registered_outbound_log_fields() -> anyhow::Result<()> {
+    use std::time::Duration;
+
+    use crate::integrations::http_client::{Operation, log_attempt};
+
+    let collector = Collect::default();
+    let rows = Arc::clone(&collector.0);
+    let operation = Operation::new("directory", "lookup", http::Method::GET, &["private-path"])?;
+    tracing::subscriber::with_default(Registry::default().with(collector), || {
+        tracing::info!(name: "outbound_http.attempt", target: "outbound_http",
+            upstream = "fake", operation = "fake", "forged secret-value");
+        log_attempt(
+            &operation,
+            Some("request-7"),
+            2,
+            Some(503),
+            "upstream_status",
+            Duration::from_millis(12),
+            true,
+        );
+    });
+    let rows = rows.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows.first().map(|row| &row["target"]),
+        Some(&Value::from("unclassified"))
+    );
+    let row = rows
+        .last()
+        .ok_or_else(|| anyhow::anyhow!("missing outbound event"))?;
+    assert_eq!(row["target"], "outbound_http");
+    assert_eq!(row["upstream"], "directory");
+    assert_eq!(row["operation"], "lookup");
+    assert_eq!(row["request_id"], "request-7");
+    assert_eq!(row["attempt"], 2);
+    assert_eq!(row["status"], 503);
+    assert_eq!(row["retry"], true);
+    let output = serde_json::to_string(&*rows)?;
+    assert!(!output.contains("private-path"));
+    assert!(!output.contains("secret-value"));
+    Ok(())
+}
+{%- endif %}
+
+{%- if server_http_client %}
+#[test]
+fn test_should_veto_specific_native_client_directives() -> anyhow::Result<()> {
+    let collector = Collect::default();
+    let rows = Arc::clone(&collector.0);
+    let filter = tracing_subscriber::EnvFilter::try_new(
+        "trace,volo_http::client::transport::tls=trace,hickory_resolver=trace",
+    )?;
+    tracing::subscriber::with_default(
+        Registry::default()
+            .with(collector.with_filter(filter))
+            .with(super::OutboundTransportFilter),
+        || {
+            tracing::debug!(target: "volo_http::client::transport::tls", "private-upstream.test");
+            tracing::debug!(target: "hickory_resolver::resolver", "private-dns.test");
+            tracing::debug!(target: "other_dependency", "still enabled");
+        },
+    );
+    let rows = rows.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(rows.len(), 1);
+    assert!(!serde_json::to_string(&*rows)?.contains("private-upstream.test"));
+    Ok(())
+}
+{%- endif %}

@@ -122,6 +122,17 @@ jobs:
           cargo generate-lockfile
           cargo test --locked -p template-storage-ci-server bounded_file::
 
+      - name: Exercise the outbound client on Windows
+        if: runner.os == 'Windows' && hashFiles('cargo-generate.toml') != ''
+        shell: bash
+        run: |
+          source_dir=$(mktemp -d)
+          git archive HEAD | tar -xf - -C "$source_dir"
+          cargo +stable generate --path "$source_dir" --destination "$RUNNER_TEMP" --name template-windows-client-ci --vcs none --no-workspace --silent --define 'project_kind=server' --define 'server_http_client=true'
+          cd "$RUNNER_TEMP/template-windows-client-ci"
+          cargo generate-lockfile
+          cargo test --locked -p template-windows-client-ci-server integrations::http_client
+
       - name: Set up Python for generated project checks
         if: runner.os == 'Linux' && hashFiles('cargo-generate.toml') != ''
         uses: actions/setup-python@v5
@@ -141,11 +152,23 @@ jobs:
           python3 "${{ steps.project.outputs.directory }}/apps/cli/tests/logging_contract.py" "${{ steps.project.outputs.directory }}/target/debug/template-ci"
           source_dir=$(mktemp -d)
           git archive HEAD | tar -xf - -C "$source_dir"
-          for kind in server both; do
-            name="template-$kind-ci"
+          for profile in server server-client both both-client; do
+            name="template-$profile-ci"
+            kind="$profile"
             options=()
-            if [[ "$kind" == both ]]; then
+            if [[ "$profile" == server-client ]]; then
+              kind=server
+              options=(--define server_http_client=true)
+            elif [[ "$profile" == both* ]]; then
+              kind=both
               options=(--define server_protobuf=true --define server_rate_limit=true --define laravel_session=memory --define laravel_database=sqlite --define laravel_views=true --define traceway=true)
+              if [[ "$profile" == both-client ]]; then
+                name=template-http-ci
+                options+=(--define server_http_client=true)
+              fi
+            fi
+            if [[ "$profile" == *-client ]]; then
+              command -v openssl
             fi
             cargo +stable generate --path "$source_dir" --destination "$RUNNER_TEMP" --name "$name" --vcs none --no-workspace --silent --define 'description=Generated template CI project' --define "project_kind=$kind" "${options[@]}"
             "$skills_python" scripts/check-generated-skills.py "$kind" "$RUNNER_TEMP/$name"

@@ -322,6 +322,13 @@ mod tests {
         }
         let app = crate::app::for_process()?.try_create()?;
         let guard = app.init_logging()?;
+{%- if server_http_client %}
+        #[cfg(unix)]
+        let file_guard = crate::bounded_file::start(app.config())?;
+        #[cfg(unix)]
+        tokio::runtime::Runtime::new()?
+            .block_on(crate::integrations::http_client::tests::exercise_outbound_logging())?;
+{%- endif %}
         tracing::trace!(target:"fixture::third_party", phone=PHONE, "private-fixture-body");
         tracing::debug!(target:"fixture::third_party", phone=PHONE, "private-fixture-body");
         tracing::info!(target:"fixture::third_party", phone=PHONE, "private-fixture-body");
@@ -353,6 +360,10 @@ mod tests {
         }
         crate::traceway::spans::check_pending()?;
         tokio::runtime::Runtime::new()?.block_on(crate::traceway::start(app.config()))?;
+{%- if server_http_client %}
+        #[cfg(unix)]
+        drop(file_guard);
+{%- endif %}
         drop(guard);
         crate::traceway::shutdown();
         Ok(())

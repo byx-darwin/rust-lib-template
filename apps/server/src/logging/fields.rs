@@ -303,7 +303,65 @@ impl Visit for Fields {
     }
 }
 
+{%- if server_http_client %}
+fn outbound(event: &Event<'_>) -> Value {
+    struct Outbound(serde_json::Map<String, Value>);
+
+    impl Visit for Outbound {
+        fn record_debug(&mut self, _: &Field, _: &dyn fmt::Debug) {}
+
+        fn record_str(&mut self, field: &Field, value: &str) {
+            if matches!(
+                field.name(),
+                "upstream" | "operation" | "request_id" | "outcome"
+            ) && value.len() <= 48
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            {
+                self.0.insert(field.name().into(), json!(value));
+            }
+        }
+
+        fn record_u64(&mut self, field: &Field, value: u64) {
+            if matches!(field.name(), "attempt" | "status") {
+                self.0.insert(field.name().into(), json!(value));
+            }
+        }
+
+        fn record_f64(&mut self, field: &Field, value: f64) {
+            if field.name() == "duration_ms" && (0.0..=MAX_DURATION_MS).contains(&value) {
+                self.0.insert(field.name().into(), json!(value));
+            }
+        }
+
+        fn record_bool(&mut self, field: &Field, value: bool) {
+            if field.name() == "retry" {
+                self.0.insert(field.name().into(), json!(value));
+            }
+        }
+    }
+
+    let mut fields = Outbound(serde_json::Map::new());
+    event.record(&mut fields);
+    fields.0.extend([
+        ("timestamp".into(), json!(super::now())),
+        ("level".into(), json!("debug")),
+        ("target".into(), json!("outbound_http")),
+        ("message".into(), json!("outbound HTTP attempt")),
+        ("redaction.policy_version".into(), json!("1")),
+        ("redaction.applied".into(), json!(true)),
+    ]);
+    Value::Object(fields.0)
+}
+
+{%- endif %}
 pub(super) fn project(event: &Event<'_>, request: &RequestFields) -> Value {
+{%- if server_http_client %}
+    if crate::integrations::http_client::trusted_log(event.metadata()) {
+        return outbound(event);
+    }
+{%- endif %}
     let mut fields = Fields::default();
     event.record(&mut fields);
     let meta = event.metadata();

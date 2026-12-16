@@ -24,6 +24,21 @@ use tracing_subscriber::{
 const HIDDEN: &str = "[UNCLASSIFIED]";
 const MISSING: &str = "no such table: sessions";
 
+{%- if server_http_client %}
+struct OutboundTransportFilter;
+
+impl<S: Subscriber> Layer<S> for OutboundTransportFilter {
+    // A global veto also applies to the Laravel console and cannot be overridden by RUST_LOG.
+    fn enabled(&self, metadata: &tracing::Metadata<'_>, _: Context<'_, S>) -> bool {
+        let target = metadata.target();
+        !target.starts_with("volo_http::client")
+            && !target.starts_with("hickory")
+            && target != "volo::net::tls::rustls"
+            && !target.starts_with("rustls::client")
+    }
+}
+{%- endif %}
+
 pub(crate) fn check_legacy_config(env: &Env) -> Result<()> {
     if env
         .get::<String>("LOG_CHANNEL")
@@ -114,6 +129,9 @@ enum Sink {
 }
 
 pub(crate) fn install(layers: &mut LogLayers, file: Option<EnvFilter>) {
+{%- if server_http_client %}
+    layers.layer(OutboundTransportFilter);
+{%- endif %}
     let needed = file.is_some();
 {%- if traceway %}
     let needed = needed || crate::traceway::logs_enabled();
