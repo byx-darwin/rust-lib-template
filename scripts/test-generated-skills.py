@@ -172,7 +172,20 @@ class HomebrewGenerationTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         root = Path(directory.name)
-        source = checker.resolve().parents[1]
+        template = checker.resolve().parents[1]
+        source = template
+        if (template / ".git").exists():
+            # CI already has a generated workspace next to the template files.
+            source = root / "source"
+            source.mkdir()
+            tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=template, text=True)
+            for name in filter(None, tracked.split("\0")):
+                file = template / name
+                if not file.is_file() and not file.is_symlink():
+                    continue
+                target = source / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(file, target, follow_symlinks=False)
 
         cls.projects = {}
         for kind in ("cli", "server", "both"):
