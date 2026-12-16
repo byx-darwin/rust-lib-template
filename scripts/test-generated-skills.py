@@ -166,5 +166,64 @@ class LocalTemplateTests(unittest.TestCase):
                     self.assertFalse((output / relative).exists())
 
 
+class HomebrewGenerationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        root = Path(directory.name)
+        source = checker.resolve().parents[1]
+
+        cls.projects = {}
+        for kind in ("cli", "server", "both"):
+            destination = root / kind
+            destination.mkdir()
+            for name in ("homebrew-probe", "_4alpha"):
+                args = [
+                    "cargo", "generate", "--path", str(source), "--destination", str(destination),
+                    "--name", name, "--no-workspace", "--vcs", "none", "--silent",
+                    "--define", f"project_kind={kind}",
+                ]
+                if name == "_4alpha":
+                    args.append("--force")
+                subprocess.run(args, cwd=source, check=True)
+                cls.projects[kind, name] = destination / name
+
+    def test_homebrew_example_in_each_generated_profile(self):
+        for (kind, name), project in self.projects.items():
+            with self.subTest(kind=kind, name=name):
+                checks["check"](kind, project)
+
+    def test_homebrew_example_allows_cargo_version_change(self):
+        project = self.projects["cli", "homebrew-probe"]
+        manifest = project / "apps/cli/Cargo.toml"
+        original = manifest.read_text(encoding="utf-8")
+        self.assertIn("version.workspace = true", original)
+        self.addCleanup(manifest.write_text, original, encoding="utf-8")
+        updated = original.replace("version.workspace = true", 'version = "2.4.0"', 1)
+        manifest.write_text(updated, encoding="utf-8")
+        checks["check"]("cli", project)
+
+    def test_rejects_homebrew_naming_errors(self):
+        kind = "server"
+        project = self.projects[kind, "_4alpha"]
+        release = project / "docs/release.md"
+        original = release.read_text(encoding="utf-8")
+        self.addCleanup(release.write_text, original, encoding="utf-8")
+        for valid, invalid, field in (
+            ("app-4alpha-server.rb", "4alpha-server.rb", "formula filename"),
+            ("App4alphaServer", "WrongClass", "Ruby class"),
+            ('bin.install "_4alpha-server"', 'bin.install "app-4alpha-server"', "install binary"),
+            ('system bin/"_4alpha-server"', 'system bin/"app-4alpha-server"', "test binary"),
+            ("/_4alpha-server-", "/app-4alpha-server-", "archive"),
+            ("/releases/download/v", "/releases/download/v9", "archive"),
+        ):
+            with self.subTest(field=field, replacement=invalid):
+                self.assertIn(valid, original)
+                release.write_text(original.replace(valid, invalid, 1), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, field):
+                    checks["check"](kind, project)
+
+
 if __name__ == "__main__":
     unittest.main()

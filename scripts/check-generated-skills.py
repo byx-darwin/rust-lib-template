@@ -1,7 +1,9 @@
 """Check a generated workspace using generated-skills-requirements.txt."""
 
 import argparse
+import json
 import re
+import subprocess
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -149,8 +151,63 @@ def check_project_files(kind, project):
                     raise ValueError(f"{kind}: missing index entry for {page.relative_to(project)}")
 
 
+def check_homebrew(project):
+    file = project / "docs/release.md"
+    formulas = [
+        token.content
+        for token in MARKDOWN.parse(file.read_text(encoding="utf-8"))
+        if token.type == "fence" and token.info == "ruby"
+        and token.content.lstrip().startswith("# Formula/")
+    ]
+    if len(formulas) != 1:
+        raise ValueError(f"{file}: expected one Homebrew formula example")
+    example = formulas[0]
+    versions = re.findall(r'^[ \t]*version "([^"/\s]+)"[ \t]*$', example, re.MULTILINE)
+    if len(versions) != 1:
+        raise ValueError(f"{file}: expected one Homebrew example version")
+    version = versions[0]
+
+    try:
+        output = subprocess.check_output(
+            ["cargo", "metadata", "--offline", "--no-deps", "--format-version", "1"],
+            cwd=project, stderr=subprocess.PIPE, text=True,
+        )
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f"{file}: could not read release binaries: {error.stderr.strip()}") from error
+    binaries = [
+        target["name"]
+        for package in json.loads(output)["packages"]
+        for target in package["targets"]
+        if target["kind"] == ["bin"]
+    ]
+    if not binaries:
+        raise ValueError(f"{file}: expected at least one release binary")
+
+    # The workflow uses the first binary name and the tag's version for the archive.
+    # This example's version represents that tag.
+    binary = min(binaries)
+    formula = re.sub(r"[-_]+", "-", binary.lower()).strip("-")
+    if re.match(r"[0-9]", formula):
+        formula = f"app-{formula}"
+    ruby_class = "".join(part.capitalize() for part in formula.split("-"))
+    archive = f"v{version}/{binary}-{version}-aarch64-apple-darwin.tar.gz"
+
+    fields = (
+        ("formula filename", r"# Formula/([a-z][a-z0-9]*(?:-[a-z0-9]+)*\.rb)", f"{formula}.rb"),
+        ("Ruby class", r"class ([A-Z][A-Za-z0-9]*) < Formula", ruby_class),
+        ("install binary", r'bin\.install "([^"]+)"', binary),
+        ("test binary", r'system bin/"([^"]+)", "--version"', binary),
+        ("archive", r'url "[^"]+/releases/download/([^"]+)"', archive),
+    )
+    for label, pattern, expected in fields:
+        actual = re.findall(rf"^[ \t]*{pattern}[ \t]*$", example, re.MULTILINE)
+        if actual != [expected]:
+            raise ValueError(f"{file}: incorrect Homebrew {label}, expected {expected!r}, found {actual}")
+
+
 def check(kind, project):
     check_project_files(kind, project)
+    check_homebrew(project)
     expected = {"cli": CLI, "server": LARAVEL, "both": CLI | LARAVEL}[kind]
     root = project / ".agents/skills"
     source = Path(__file__).resolve().parents[1] / ".agents/skills"
@@ -175,7 +232,7 @@ def check(kind, project):
         if relative in guides:
             check_guide(file)
 
-    print(f"{kind}: verified rendered guidance, indexes, and {len(guides)} skills")
+    print(f"{kind}: verified rendered guidance, indexes, Homebrew example, and {len(guides)} skills")
 
 
 if __name__ == "__main__":
